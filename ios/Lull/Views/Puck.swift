@@ -37,7 +37,7 @@ struct Puck: View {
             let step = size + gap
             let fan = CGFloat(items.count) * step
             let top = insets.top + size
-            let bottom = max(space.size.height - insets.bottom - 110, top + 1)
+            let bottom = max(space.size.height - insets.bottom - 130, top + 1)
             let restingY = top + (bottom - top) * CGFloat(height)
             // Opens upwards, unless there is no room for it there.
             let direction: CGFloat = restingY - fan > insets.top ? -1 : 1

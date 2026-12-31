@@ -111,24 +111,253 @@
   }, true);
 
   // --- One reel at a time --------------------------------------------------------------------
-  // Instagram can swap in the next reel without changing the address, so watch playback as well.
-  const REEL = /^\/(?:[^/]+\/)?reels?\/([\w-]+)/;
-  let reel = { id: null, video: null };
-  if (site === "instagram" && settings.hideShortVideo) {
-    document.addEventListener("play", (e) => {
-      const id = location.pathname.match(REEL)?.[1] ?? null;
-      if (id !== reel.id || !reel.video?.isConnected) reel = { id, video: null };
-      if (!id || !(e.target instanceof HTMLVideoElement)) return;
-      const box = e.target.getBoundingClientRect();
-      const middle = box.top + box.height / 2;
-      const onScreen = middle > 0 && middle < innerHeight;
-      if (!reel.video && onScreen) reel.video = e.target;
-      else if (e.target !== reel.video) {
-        e.target.pause();
-        if (onScreen) send({ type: "reelEnd" });
-      }
-    }, true);
+  // A reel opens either on its own address or in a viewer on top of a chat, which leaves the address
+  // alone. Either way the reels sit in one tall scroller. Hold that still and there is no next reel.
+  const REEL = /^\/(?:[^/]+\/)?reels?\/[\w-]+/;
+  const inReelZone = () => REEL.test(location.pathname) || location.pathname.startsWith("/direct/");
+  let pin = null; // { pager, video, top, path }
+
+  function pagerOf(video) {
+    const box = video.getBoundingClientRect();
+    const onReelPage = REEL.test(location.pathname);
+    // In a chat, small videos inside bubbles are none of our business.
+    if (!onReelPage && (box.height < innerHeight * 0.5 || box.width < innerWidth * 0.85)) return null;
+    let overlay = null;
+    for (let el = video.parentElement; el && el !== document.body; el = el.parentElement) {
+      if (el.clientHeight < innerHeight * 0.6) continue;
+      const { overflowY, position } = getComputedStyle(el);
+      if (overflowY === "auto" || overflowY === "scroll") return el;
+      if (position === "fixed" || el.getAttribute("role") === "dialog") overlay = el;
+    }
+    return overlay ?? (onReelPage ? document.scrollingElement : null);
   }
+
+  function unpinIfLeft() {
+    if (pin && (!pin.pager.isConnected || !inReelZone())) {
+      delete pin.pager.dataset.lullPin;
+      pin = null;
+    }
+  }
+
+  function onPlay(e) {
+    unpinIfLeft();
+    const video = e.target;
+    if (!(video instanceof HTMLVideoElement) || !inReelZone()) return;
+    const box = video.getBoundingClientRect();
+    const middle = box.top + box.height / 2;
+    const onScreen = box.height > 0 && middle > 0 && middle < innerHeight;
+    if (!pin) {
+      const pager = onScreen ? pagerOf(video) : null;
+      if (!pager) return;
+      pin = { pager, video, top: pager.scrollTop };
+      pager.dataset.lullPin = "1";
+      return;
+    }
+    if (video === pin.video || !pin.pager.contains(video)) return;
+    const moved = Math.abs(pin.pager.scrollTop - pin.top) > innerHeight * 0.4;
+    // Instagram sometimes redraws the player of the same reel. That is still the one you opened.
+    if (onScreen && !moved && !pin.video.isConnected) { pin.video = video; return; }
+    video.pause();
+    if (onScreen) send({ type: "reelEnd" });
+  }
+
+  let touch = null;
+  /** Comments and captions scroll by themselves inside a reel; those may move. */
+  function scrollsByItself(target) {
+    for (let el = target; el instanceof Element && el !== pin.pager; el = el.parentElement) {
+      if (el.matches("textarea, input, [contenteditable]")) return true;
+      if (el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
+    }
+    return false;
+  }
+  function onTouchStart(e) {
+    unpinIfLeft();
+    const t = e.touches[0];
+    touch = pin && t && e.touches.length === 1 && pin.pager.contains(e.target) && !scrollsByItself(e.target)
+      ? { x: t.clientX, y: t.clientY, vertical: null, told: false }
+      : null;
+  }
+  function onTouchMove(e) {
+    if (!touch) return;
+    const dx = e.touches[0].clientX - touch.x;
+    const dy = e.touches[0].clientY - touch.y;
+    if (touch.vertical === null && (dx || dy)) touch.vertical = Math.abs(dy) >= Math.abs(dx);
+    if (!touch.vertical) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (dy < -50 && !touch.told) {
+      touch.told = true;
+      send({ type: "reelEdge" });
+    }
+  }
+
+  if (site === "instagram" && settings.hideShortVideo) {
+    document.addEventListener("play", onPlay, true);
+    window.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+    window.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
+    window.addEventListener("pointermove", (e) => { if (touch?.vertical) e.stopImmediatePropagation(); }, true);
+    window.addEventListener("wheel", (e) => {
+      if (pin && pin.pager.contains(e.target) && !scrollsByItself(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, { capture: true, passive: false });
+  }
+
+  // --- The app's own tab bar -------------------------------------------------------------------
+  // The app draws a native bar and presses the site's hidden one, so moving around stays instant.
+  // If a site changes and its bar can't be understood, it is left visible and the app shows none.
+  let bar = null; // { element, tabs: Map(name -> element to press) }
+  let lastBar = "";
+
+  function instagramTab(link) {
+    const path = new URL(link.href, location.href).pathname;
+    if (path === "/") return "home";
+    if (path.startsWith("/explore")) return "search";
+    if (path.startsWith("/direct")) return "messages";
+    if (path.startsWith("/create")) return "create";
+    if (path.startsWith("/reels")) return "reels";
+    return "profile";
+  }
+
+  const isStrip = (box) => box.height > 0 && box.height <= 130 && box.width >= innerWidth * 0.85;
+
+  function findInstagramBar() {
+    for (const home of document.querySelectorAll('a[href="/"]')) {
+      let el = home;
+      while (el && el !== document.body && el.querySelectorAll("a[href]").length < 3) el = el.parentElement;
+      if (!el || el === document.body || !isStrip(el.getBoundingClientRect())) continue;
+      // Take its background along, and the space it leaves for the iPhone's home indicator.
+      while (el.parentElement !== document.body && isStrip(el.parentElement.getBoundingClientRect())) el = el.parentElement;
+      if (Math.abs(el.getBoundingClientRect().bottom - innerHeight) > 24) continue;
+      const tabs = new Map();
+      for (const link of el.querySelectorAll("a[href]")) {
+        const name = instagramTab(link);
+        if (!tabs.has(name)) tabs.set(name, link);
+      }
+      const buttons = [...el.querySelectorAll("button, [role=button]")].filter((b) => !b.closest("a[href]") && !b.querySelector("a[href]"));
+      if (buttons.length === 1 && !tabs.has("create")) tabs.set("create", buttons[0]);
+      return { element: el, tabs, isClear: tabs.has("home") && tabs.has("profile") && buttons.length <= 1 };
+    }
+    return null;
+  }
+
+  function findYoutubeBar() {
+    const element = document.querySelector("ytm-pivot-bar-renderer");
+    if (!element || !element.getBoundingClientRect().height) return null;
+    const tabs = new Map();
+    let isClear = true;
+    for (const item of element.querySelectorAll("ytm-pivot-bar-item-renderer")) {
+      const hints = item.innerHTML;
+      const name = /pivot-shorts|"\/shorts/.test(hints) ? "shorts"
+        : /pivot-(w2w|home)/.test(hints) ? "home"
+        : /pivot-subs|feed\/subscriptions/.test(hints) ? "subscriptions"
+        : /pivot-(library|you|account)|feed\/(library|you)/.test(hints) ? "you" : null;
+      if (name) tabs.set(name, item.querySelector("a, button, [role=tab]") ?? item);
+      else isClear = false;
+    }
+    return { element, tabs, isClear: isClear && tabs.has("home") && tabs.size >= 2 };
+  }
+
+  function activeTab(tabs) {
+    const path = location.pathname;
+    if (path === "/") return "home";
+    if (site === "youtube") {
+      return path.startsWith("/feed/subscriptions") ? "subscriptions" : /^\/feed\/(you|library|account)|^\/account/.test(path) ? "you" : "";
+    }
+    if (path.startsWith("/explore")) return "search";
+    if (path.startsWith("/direct")) return "messages";
+    const profile = tabs.get("profile");
+    return profile?.href && new URL(profile.href).pathname === path ? "profile" : "";
+  }
+
+  /** The Reels button goes together with every wrapper that holds nothing else, so no gap is left. */
+  function closeReelsGap() {
+    for (let el of document.querySelectorAll('a[href="/reels/"]')) {
+      while (el.parentElement && el.parentElement !== document.body && el.parentElement.children.length === 1) el = el.parentElement;
+      if (!el.dataset.lull) el.dataset.lull = "gone";
+    }
+  }
+
+  function checkBar() {
+    if (site === "instagram" && settings.hideShortVideo) closeReelsGap();
+    const found = site === "instagram" ? findInstagramBar() : findYoutubeBar();
+    if (bar && bar.element !== found?.element) delete bar.element.dataset.lullBar;
+    bar = found?.isClear ? found : null;
+    if (bar) bar.element.dataset.lullBar = "1";
+    const hidden = settings.hideShortVideo ? ["reels", "shorts"] : [];
+    const tabs = bar ? [...bar.tabs.keys()].filter((t) => !hidden.includes(t)) : [];
+    const state = { type: "bar", tabs, active: bar ? activeTab(bar.tabs) : "" };
+    const key = JSON.stringify(state);
+    if (key !== lastBar) { lastBar = key; send(state); }
+  }
+
+  globalThis.lullGo = (name) => {
+    if (!bar) return false;
+    if (activeTab(bar.tabs) === name) scrollTo({ top: 0, behavior: "smooth" });
+    else bar.tabs.get(name)?.click();
+    return true;
+  };
+
+  // --- "Use the app" buttons ---------------------------------------------------------------------
+  const NAGS = new Set(["Open App", "Open app", "Open Instagram", "Use the app", "Use App", "Get the app", "Get app", "Open in app"]);
+  function hideNags() {
+    for (const el of document.querySelectorAll("a, button, [role=button]")) {
+      if (!el.dataset.lull && el.textContent.length < 24 && NAGS.has(el.textContent.trim())) el.dataset.lull = "gone";
+    }
+  }
+
+  function setUpPage() {
+    // Stops the page from zooming in when a text field gets the focus.
+    const meta = document.querySelector('meta[name="viewport"]');
+    if (meta && !meta.content.includes("maximum-scale=1,")) {
+      meta.content = `${meta.content.replace(/,?\s*(maximum-scale|user-scalable)=[^,]*/g, "")}, maximum-scale=1, user-scalable=no`;
+    }
+    const page = site === "instagram" && /^\/explore\/?$/.test(location.pathname) ? "explore" : "";
+    if ((document.documentElement.dataset.lullPage ?? "") !== page) document.documentElement.dataset.lullPage = page;
+  }
+
+  // Reading sizes is slow, so this runs a few times a second at most, never on every change.
+  let checkTimer = 0;
+  let isReady = false;
+  function checkSoon() {
+    checkTimer ||= setTimeout(() => {
+      checkTimer = 0;
+      unpinIfLeft();
+      setUpPage();
+      hideNags();
+      checkBar();
+      if (!isReady && (bar || document.readyState === "complete")) {
+        isReady = true;
+        send({ type: "ready" });
+      }
+    }, 120);
+  }
+  document.addEventListener("readystatechange", checkSoon);
+  window.addEventListener("popstate", checkSoon);
+
+  // --- Problem report -----------------------------------------------------------------------------
+  /** The page's skeleton for fixing filters: no words, names, pictures or addresses in it. */
+  globalThis.lullOutline = () => {
+    const known = /^(reels?|direct|inbox|t|p|explore|stories|accounts|login|create|shorts|watch|feed|subscriptions|you|library|search|tags|comments)$/;
+    const shape = (path) => path.split("/").map((s) => (!s || known.test(s) ? s : "*")).join("/");
+    const lines = [`${site} ${shape(location.pathname)} ${innerWidth}x${innerHeight} pin=${!!pin} bar=${lastBar.replace(/^.*?tabs"/, "")}`];
+    const walk = (el, depth) => {
+      if (lines.length > 1800 || depth > 60) return;
+      const box = el.getBoundingClientRect();
+      const { overflowY, position, display } = getComputedStyle(el);
+      if (display === "none" && !el.dataset.lull) return;
+      let line = `${" ".repeat(depth)}${el.localName}`;
+      if (el.localName.includes("-") || site === "youtube") line += [...el.classList].slice(0, 3).map((c) => `.${c}`).join("");
+      if (el.getAttribute("role")) line += `[${el.getAttribute("role")}]`;
+      if (el instanceof HTMLAnchorElement) line += ` href=${shape(new URL(el.href || "/", location.href).pathname)}`;
+      line += ` ${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)}x${Math.round(box.height)}`;
+      if (overflowY === "auto" || overflowY === "scroll") line += ` scroll(${el.scrollHeight})`;
+      if (position === "fixed" || position === "sticky") line += ` ${position}`;
+      for (const key in el.dataset) if (key.startsWith("lull")) line += ` ${key}=${el.dataset[key]}`;
+      lines.push(line);
+      if (el.localName !== "svg") for (const child of el.children) walk(child, depth + 1);
+    };
+    if (document.body) walk(document.body, 0);
+    return lines.join("\n");
+  };
 
   // --- Watching the page -----------------------------------------------------------------------
   const dirty = new Set();
@@ -139,6 +368,7 @@
     for (const post of dirty) if (post.isConnected) inspect(post);
     dirty.clear();
     judge();
+    checkSoon();
   }
   function note(node) {
     const el = node instanceof Element ? node : node.parentElement;

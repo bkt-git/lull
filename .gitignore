@@ -7,3 +7,4 @@ ios/sim/
 ios/Payload/
 *.ipa
 .DS_Store
+ios/Links/Info.plist

@@ -12,12 +12,24 @@ final class WebSession: NSObject {
     /// A second reel was opened in a row.
     private(set) var isLocked = false
     private(set) var problem: String?
+    /// Covers the page until it has something to show.
+    private(set) var isReady = false
+    /// The site's own tabs, drawn by the app. Empty where the site shows none, such as inside a chat.
+    private(set) var tabs: [Tab] = []
+    private(set) var activeTab: Tab?
+    private(set) var isBarTucked = false
+    /// Goes up each time a swipe to the next reel is held back.
+    private(set) var heldSwipes = 0
+    private(set) var pageColor = Color.black
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored var onRemoved: ([String: Int]) -> Void = { _ in }
     @ObservationIgnored private var settings: FilterSettings
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
     @ObservationIgnored private var shown: URL?
+    @ObservationIgnored private var first: URL?
+    @ObservationIgnored private var hasFilters = false
+    @ObservationIgnored private var lastOffset = 0.0
     @ObservationIgnored private var beforeReel: URL?
     @ObservationIgnored private var isAwake = false
     @ObservationIgnored private var filterTask: Task<Void, Never>?
@@ -43,6 +55,9 @@ final class WebSession: NSObject {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        webView.allowsLinkPreview = false
+        webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.showsHorizontalScrollIndicator = false
         webView.isOpaque = false
         webView.backgroundColor = .clear
 
@@ -72,7 +87,26 @@ final class WebSession: NSObject {
             webView.observe(\.url) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.addressChanged(to: view.url) }
             },
+            webView.observe(\.underPageBackgroundColor) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.pageColor = Color(uiColor: view.underPageBackgroundColor) }
+            },
+            webView.scrollView.observe(\.contentOffset) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.scrolled(view) }
+            },
         ]
+    }
+
+    /// The bar tucks itself away while reading down and returns on the way up.
+    private func scrolled(_ view: UIScrollView) {
+        let offset = Double(view.contentOffset.y + view.adjustedContentInset.top)
+        let end = Double(view.contentSize.height - view.bounds.height)
+        let step = offset - lastOffset
+        guard abs(step) > 6 else { return }
+        lastOffset = offset
+        guard view.isDragging || view.isDecelerating || offset <= 0 else { return }
+        // Bouncing at either end is not reading.
+        let tucked = offset > 80 && (step > 0 || offset > end)
+        if tucked != isBarTucked { withAnimation(.glide) { isBarTucked = tucked } }
     }
 
     // MARK: Filters
@@ -94,7 +128,9 @@ final class WebSession: NSObject {
                 controller.addUserScript(WKUserScript(source: bundle.pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
                 controller.addUserScript(WKUserScript(source: bundle.guardScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
             }
-            load(shown ?? site.start)
+            hasFilters = true
+            load(first ?? shown ?? site.start)
+            first = nil
         }
     }
 
@@ -111,6 +147,41 @@ final class WebSession: NSObject {
         webView.load(URLRequest(url: url))
     }
 
+    /// Goes straight to a page that was opened from outside.
+    func visit(_ url: URL) {
+        isLocked = false
+        shown = nil
+        beforeReel = nil
+        isReady = false
+        // Nothing may load before the filters are in place.
+        if hasFilters { load(url) } else { first = url }
+    }
+
+    /// Presses the site's own button, so the page changes without loading again.
+    func go(to tab: Tab) {
+        if tab != activeTab { dissolve() }
+        activeTab = tab
+        isBarTucked = false
+        webView.callAsyncJavaScript("return lullGo(tab)", arguments: ["tab": tab.rawValue], in: nil, in: Self.world)
+    }
+
+    /// Fades from a picture of the old page to the new one.
+    private func dissolve() {
+        guard !UIAccessibility.isReduceMotionEnabled, let picture = webView.snapshotView(afterScreenUpdates: false) else { return }
+        webView.addSubview(picture)
+        UIView.animate(withDuration: 0.28, delay: 0.09, options: [.curveEaseOut, .allowUserInteraction]) {
+            picture.alpha = 0
+            picture.transform = CGAffineTransform(scaleX: 1.025, y: 1.025)
+        } completion: { _ in
+            picture.removeFromSuperview()
+        }
+    }
+
+    /// The page's structure, without any words or names, for fixing filters.
+    func outline() async -> String? {
+        try? await webView.callAsyncJavaScript("return lullOutline()", contentWorld: Self.world) as? String
+    }
+
     func goBack() { webView.goBack() }
 
     func reload() {
@@ -124,11 +195,17 @@ final class WebSession: NSObject {
         load(beforeReel ?? site.start)
     }
 
-    func wake() { isAwake = true }
+    func uncover() { isReady = true }
+
+    func wake() {
+        isAwake = true
+        Task { await webView.setAllMediaPlaybackSuspended(false) }
+    }
 
     func sleep() {
         isAwake = false
-        Task { await webView.pauseAllMediaPlayback() }
+        // Also stops anything that would start by itself while the page is out of sight.
+        Task { await webView.setAllMediaPlaybackSuspended(true) }
     }
 
     private func lock() {
@@ -162,6 +239,18 @@ final class WebSession: NSObject {
             if let counts = message["counts"] as? [String: Int] { onRemoved(counts) }
         case "reelEnd":
             lock()
+        case "reelEdge":
+            heldSwipes += 1
+        case "bar":
+            let tabs = (message["tabs"] as? [String] ?? []).compactMap(Tab.init(rawValue:))
+            let active = (message["active"] as? String).flatMap(Tab.init(rawValue:))
+            withAnimation(.glide) {
+                self.tabs = Tab.allCases.filter(tabs.contains)
+                activeTab = active
+                if tabs.isEmpty { isBarTucked = false }
+            }
+        case "ready":
+            withAnimation(.easeOut(duration: 0.4)) { isReady = true }
         case "score":
             guard let texts = message["texts"] as? [String] else { return nil }
             let settings = settings
@@ -170,6 +259,24 @@ final class WebSession: NSObject {
             break
         }
         return nil
+    }
+}
+
+/// In the order they appear in the bar.
+enum Tab: String, CaseIterable, Identifiable {
+    case home, search, create, subscriptions, messages, profile, you
+
+    var id: String { rawValue }
+    var name: String { self == .messages ? "Messages" : rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .home: "house"
+        case .search: "magnifyingglass"
+        case .create: "plus.app"
+        case .subscriptions: "play.square.stack"
+        case .messages: "paperplane"
+        case .profile, .you: "person.crop.circle"
+        }
     }
 }
 
@@ -215,7 +322,10 @@ extension WebSession: WKNavigationDelegate, WKUIDelegate {
         let error = error as NSError
         // Cancelled by us or by a newer page: nothing went wrong.
         let harmless = (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled) || error.domain == "WebKitErrorDomain"
-        if !harmless { problem = error.localizedDescription }
+        if !harmless {
+            problem = error.localizedDescription
+            isReady = true
+        }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

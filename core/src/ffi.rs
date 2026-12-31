@@ -1,6 +1,6 @@
 //! The C door into the engine: one JSON request in, one JSON reply out.
 
-use crate::{ai, bundle, route, Settings, Site};
+use crate::{ai, bundle, link, route, Settings, Site};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
@@ -11,6 +11,7 @@ use std::panic::catch_unwind;
 enum Request {
     Bundle { site: Site, settings: Settings },
     Decide { url: String, previous: Option<String>, settings: Settings },
+    Link { text: String },
     Score { texts: Vec<String>, settings: Settings },
 }
 
@@ -21,6 +22,7 @@ fn handle(request: &str) -> Result<Value, String> {
         Request::Decide { url, previous, settings } => {
             serde_json::to_value(route::decide(&url, previous.as_deref(), &settings))
         }
+        Request::Link { text } => serde_json::to_value(link::find(&text)),
         Request::Score { texts, settings } => serde_json::to_value(
             texts.iter().map(|t| settings.hide_ai && ai::should_hide(t, settings.ai_strictness)).collect::<Vec<_>>(),
         ),
@@ -41,6 +43,7 @@ pub unsafe extern "C" fn lull_call(request: *const c_char) -> *mut c_char {
     })
     .unwrap_or_else(|_| Err("the engine crashed".to_owned()));
     let json = match reply {
+        Ok(Value::Null) => json!({ "error": "nothing found" }),
         Ok(value) => json!({ "ok": value }),
         Err(message) => json!({ "error": message }),
     };

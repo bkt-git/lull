@@ -32,6 +32,8 @@ struct HomeView: View {
 
             removed.arrive(hasArrived, order: 2).padding(.bottom, 18)
 
+            CopiedLink().arrive(hasArrived, order: 2)
+
             VStack(spacing: 12) {
                 ForEach(Array(Site.allCases.enumerated()), id: \.element) { index, site in
                     SiteCard(site: site, seconds: model.today.seconds[site.rawValue] ?? 0) { open(site) }
@@ -92,6 +94,55 @@ struct HomeView: View {
                 .font(.footnote)
                 .opacity(0.8)
                 .contentTransition(.numericText())
+        }
+    }
+}
+
+/// Offers to open a link that was copied in another app. iOS only tells us that there is one;
+/// what it says stays private until Paste is tapped.
+private struct CopiedLink: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    @State private var isOffered = false
+    @State private var isUnknown = false
+
+    var body: some View {
+        ZStack {
+            if isOffered {
+                HStack {
+                    Label(isUnknown ? "Not an Instagram or YouTube link" : "Open the link you copied", systemImage: "link")
+                        .font(.footnote.weight(.medium))
+                    Spacer()
+                    if !isUnknown {
+                        PasteButton(payloadType: String.self) { texts in
+                            Task { @MainActor in
+                                let isOpened = withAnimation(.glide) { model.open(link: texts.joined(separator: " ")) }
+                                withAnimation(.glide) {
+                                    if isOpened { isOffered = false } else { isUnknown = true }
+                                }
+                            }
+                        }
+                        .buttonBorderShape(.capsule)
+                    }
+                }
+                .padding(.leading, 18)
+                .padding(.trailing, 8)
+                .frame(minHeight: 52)
+                .glass(in: .capsule)
+                .padding(.bottom, 12)
+                .transition(.scale(scale: 0.92).combined(with: .opacity))
+            }
+        }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            let count = UIPasteboard.general.changeCount
+            guard count != UserDefaults.standard.integer(forKey: "seenPasteboard") else { return }
+            UserDefaults.standard.set(count, forKey: "seenPasteboard")
+            let found = try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL])
+            withAnimation(.glide) {
+                isOffered = found?.isEmpty == false
+                isUnknown = false
+            }
         }
     }
 }
