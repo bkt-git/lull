@@ -1,0 +1,9 @@
+target/
+node_modules/
+ios/*.xcodeproj
+ios/Lull/Info.plist
+ios/build/
+ios/sim/
+ios/Payload/
+*.ipa
+.DS_Store
