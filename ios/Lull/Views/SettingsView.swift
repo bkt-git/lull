@@ -1,0 +1,80 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var asksToSignOut = false
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationStack {
+            Form {
+                Section("Keep out") {
+                    Toggle("Ads", isOn: $model.settings.hideAds)
+                    Toggle("Reels and Shorts", isOn: $model.settings.hideShortVideo)
+                    Toggle("Suggested posts", isOn: $model.settings.hideSuggested)
+                    Toggle("Comments", isOn: $model.settings.hideComments)
+                }
+                Section {
+                    Toggle("AI-made posts", isOn: $model.settings.hideAi)
+                    if model.settings.hideAi {
+                        Picker("How careful", selection: $model.settings.aiStrictness) {
+                            ForEach(Strictness.allCases) { Text($0.name).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                } header: {
+                    Text("AI")
+                } footer: {
+                    Text(strictnessNote)
+                }
+                Section("Instagram") {
+                    Toggle("Messages only", isOn: $model.settings.messagesOnly)
+                    Toggle("Hide the Explore grid", isOn: $model.settings.hideExplore)
+                    Toggle("Hide stories", isOn: $model.settings.hideStories)
+                }
+                Section("YouTube") {
+                    Toggle("Start on subscriptions", isOn: $model.settings.subscriptionsFirst)
+                    Toggle("Hide related videos", isOn: $model.settings.hideRelated)
+                }
+                Section("Your time") {
+                    Picker("Daily limit", selection: $model.dailyLimit) {
+                        Text("None").tag(0)
+                        ForEach([15, 30, 45, 60, 90, 120], id: \.self) { Text("\($0) min").tag($0) }
+                    }
+                    Toggle("Black and white pages", isOn: $model.settings.grayscale)
+                }
+                Section {
+                    Button("Sign out of both sites", role: .destructive) { asksToSignOut = true }
+                } footer: {
+                    Text("Lull has no account and no server. Your sign-ins, times and counts stay on this iPhone.")
+                }
+            }
+            .animation(.glide, value: model.settings.hideAi)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .confirmationDialog("Sign out of Instagram and YouTube?", isPresented: $asksToSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) {
+                    Task {
+                        await model.signOutEverywhere()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationCornerRadius(34)
+    }
+
+    private var strictnessNote: String {
+        guard model.settings.hideAi else { return "AI-made posts are shown like any other." }
+        return switch model.settings.aiStrictness {
+        case .labelled: "Hides posts that Instagram itself marks as AI."
+        case .balanced: "Also collapses posts whose caption or title says they’re AI-made. Tap one to show it."
+        case .strict: "Also collapses posts that only mention an AI tool. Expect some mistakes."
+        }
+    }
+}

@@ -1,0 +1,69 @@
+name: Build
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  filters:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test
+        working-directory: core
+      # WebKit is the engine the app uses on the iPhone.
+      - run: npm install --no-save playwright && npx playwright install --with-deps webkit
+      - run: BROWSER=webkit node --test tests/*.test.mjs
+
+  iphone:
+    runs-on: macos-26
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Rust engine
+        working-directory: core
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cargo build --release --target aarch64-apple-ios --target aarch64-apple-ios-sim
+      - name: Create the Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen
+      - name: Build the app
+        working-directory: ios
+        run: |
+          xcodebuild -project Lull.xcodeproj -scheme Lull -configuration Release -sdk iphoneos \
+            -derivedDataPath build CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO -quiet
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Lull.app Payload/
+          zip -qry Lull.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lull
+          path: ios/Lull.ipa
+      - name: Publish the download
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" ios/Lull.ipa --title "Lull build ${{ github.run_number }}" --notes "Unsigned. Install with AltStore or SideStore."
+      - name: Take a picture of it in the simulator
+        continue-on-error: true
+        working-directory: ios
+        run: |
+          xcodebuild -project Lull.xcodeproj -scheme Lull -sdk iphonesimulator -derivedDataPath sim CODE_SIGNING_ALLOWED=NO -quiet
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" sim/Build/Products/Debug-iphonesimulator/Lull.app
+          xcrun simctl launch "$id" app.lull.ios
+          sleep 8
+          xcrun simctl io "$id" screenshot home.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Screenshot
+          path: ios/home.png
+          if-no-files-found: ignore

@@ -1,0 +1,77 @@
+import SwiftUI
+
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var cards: [Site: CGRect] = [:]
+    @State private var showsSettings = false
+
+    var body: some View {
+        GeometryReader { screen in
+            let full = CGRect(origin: .zero, size: CGSize(
+                width: screen.size.width,
+                height: screen.size.height + screen.safeAreaInsets.top + screen.safeAreaInsets.bottom
+            ))
+            ZStack {
+                Tide(level: model.tide, isStill: reduceMotion || model.current != nil)
+                    .animation(.easeInOut(duration: 1.6), value: model.tide)
+
+                HomeView(cards: $cards, insets: screen.safeAreaInsets, open: open, openSettings: { showsSettings = true })
+                    .scaleEffect(model.current == nil || reduceMotion ? 1 : 0.93)
+                    .opacity(model.current == nil ? 1 : 0)
+                    .allowsHitTesting(model.current == nil)
+                    .accessibilityHidden(model.current != nil)
+
+                ForEach(Site.allCases) { site in
+                    if let session = model.sessions[site] {
+                        let isOpen = model.current == site
+                        BrowserView(session: session, insets: screen.safeAreaInsets, goHome: goHome, switchSite: { open(site.other) })
+                            // The page never changes size: only the window onto it grows out of its card.
+                            .clipShape(Window(frame: isOpen || reduceMotion ? full : cards[site] ?? full, radius: isOpen ? 0 : 28))
+                            .opacity(isOpen ? 1 : 0)
+                            .allowsHitTesting(isOpen)
+                            .accessibilityHidden(!isOpen)
+                            .zIndex(isOpen ? 1 : 0)
+                    }
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .ignoresSafeArea(.keyboard)
+        .background(Palette.ink)
+        .sensoryFeedback(.impact(weight: .medium), trigger: model.current)
+        .sheet(isPresented: $showsSettings, onDismiss: model.applySettings) { SettingsView() }
+        .task {
+            // Let the first frames through before starting WebKit.
+            try? await Task.sleep(for: .milliseconds(500))
+            model.prepare(model.lastSite)
+        }
+    }
+
+    private func open(_ site: Site) {
+        model.prepare(site)
+        // One turn later, so a page that has just been created grows from its card too.
+        Task { withAnimation(.glide) { model.open(site) } }
+    }
+
+    private func goHome() {
+        withAnimation(.glide) { model.goHome() }
+    }
+}
+
+private struct Window: Shape {
+    var frame: CGRect
+    var radius: CGFloat
+
+    var animatableData: AnimatablePair<CGRect.AnimatableData, CGFloat> {
+        get { AnimatablePair(frame.animatableData, radius) }
+        set {
+            frame.animatableData = newValue.first
+            radius = newValue.second
+        }
+    }
+
+    func path(in _: CGRect) -> Path {
+        Path(roundedRect: frame, cornerRadius: max(radius, 0), style: .continuous)
+    }
+}

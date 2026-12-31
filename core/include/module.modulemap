@@ -1,0 +1,4 @@
+module LullCore {
+    header "lull_core.h"
+    export *
+}
