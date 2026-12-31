@@ -45,25 +45,28 @@ jobs:
         with:
           name: Lull
           path: ios/Lull.ipa
-      - name: Publish the download
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "build-${{ github.run_number }}" ios/Lull.ipa --title "Lull build ${{ github.run_number }}" --notes "Unsigned. Install with AltStore or SideStore."
-      - name: Take a picture of it in the simulator
+      - name: Take pictures in the simulator
         continue-on-error: true
+        timeout-minutes: 8
         working-directory: ios
         run: |
           xcodebuild -project Lull.xcodeproj -scheme Lull -sdk iphonesimulator -derivedDataPath sim CODE_SIGNING_ALLOWED=NO -quiet
           id=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" sim/Build/Products/Debug-iphonesimulator/Lull.app
-          xcrun simctl launch "$id" app.lull.ios
-          sleep 8
-          xcrun simctl io "$id" screenshot home.png
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Screenshot
-          path: ios/home.png
-          if-no-files-found: ignore
+          picture() {
+            SIMCTL_CHILD_LULL_PAGE="$2" xcrun simctl launch --terminate-running-process "$id" app.lull.ios
+            sleep "$3"
+            xcrun simctl io "$id" screenshot "$1.png"
+          }
+          picture home "" 8
+          picture youtube-search "https://m.youtube.com/results?search_query=ai+generated+video" 20
+          picture youtube-video "https://m.youtube.com/watch?v=jNQXAC9IVRw" 20
+          picture instagram "https://www.instagram.com/" 20
+      - name: Publish the download
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          gh release create "build-${{ github.run_number }}" ios/Lull.ipa ios/*.png --title "Lull build ${{ github.run_number }}" --notes "Unsigned. Install with AltStore or SideStore."
