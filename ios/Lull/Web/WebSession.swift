@@ -20,7 +20,7 @@ final class WebSession: NSObject {
     private(set) var isBarTucked = false
     /// Goes up each time a swipe to the next reel is held back.
     private(set) var heldSwipes = 0
-    private(set) var pageColor = Color.black
+    private(set) var pageColor = Palette.ink
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored var onRemoved: ([String: Int]) -> Void = { _ in }
@@ -86,9 +86,6 @@ final class WebSession: NSObject {
             },
             webView.observe(\.url) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.addressChanged(to: view.url) }
-            },
-            webView.observe(\.underPageBackgroundColor) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.pageColor = Color(uiColor: view.underPageBackgroundColor) }
             },
             webView.scrollView.observe(\.contentOffset) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.scrolled(view) }
@@ -249,6 +246,9 @@ final class WebSession: NSObject {
                 activeTab = active
                 if tabs.isEmpty { isBarTucked = false }
             }
+        case "color":
+            guard let rgb = message["rgb"] as? [Double], rgb.count == 3 else { return nil }
+            pageColor = Color(red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255)
         case "ready":
             withAnimation(.easeOut(duration: 0.4)) { isReady = true }
         case "score":

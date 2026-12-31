@@ -45,11 +45,11 @@ struct RootView: View {
             // Let the first frames through before starting WebKit.
             try? await Task.sleep(for: .milliseconds(500))
             #if DEBUG
-            if let page = Site.testPage {
-                open(page.site)
+            // The build opens pages for its screenshots, the same way a link from another app does.
+            if let page = ProcessInfo.processInfo.environment["LULL_PAGE"], model.open(link: page), let site = model.current {
                 // Kept next to the screenshots, to see what the filters see.
                 try? await Task.sleep(for: .seconds(10))
-                let outline = await model.sessions[page.site]?.outline()
+                let outline = await model.sessions[site]?.outline()
                 try? outline?.write(to: .documentsDirectory.appending(path: "outline.txt"), atomically: true, encoding: .utf8)
                 return
             }

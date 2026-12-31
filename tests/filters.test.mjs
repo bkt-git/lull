@@ -183,17 +183,30 @@ test("Instagram: leaving the viewer lets the chat scroll again", async () => {
 
 const lastBar = (page) => page.evaluate(() => sent.filter((m) => m.type === "bar").at(-1));
 
-test("Instagram: the app takes over the bottom bar", async () => {
-  const item = (href) => `<div style="flex:1"><div><a href="${href}" onclick="event.preventDefault();window.went='${href}'">x</a></div></div>`;
-  const { page, errors } = await open("instagram", "https://www.instagram.com/", `<a href="/">logo</a><div id=outer style="position:fixed;bottom:0;left:0;right:0;height:50px"><div style="display:flex">${["/", "/explore/", "/reels/", "/direct/inbox/", "/asha/"].map(item).join("")}</div></div>`);
-  await page.waitForFunction(() => sent.some((m) => m.type === "bar" && m.tabs.length));
-  assert.deepEqual(await lastBar(page), { type: "bar", tabs: ["home", "search", "messages", "profile"], active: "home" });
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#outer")).visibility), "hidden");
-  // The Reels slot is gone, not just empty.
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll("#outer > div > div")].filter((e) => e.offsetWidth > 0).length), 4);
-  assert.equal(await page.evaluate(() => { lullGo("messages"); return went; }), "/direct/inbox/");
-  assert.ok(await page.evaluate(() => sent.some((m) => m.type === "ready")));
-  assert.deepEqual(errors, []);
+// Copied from the structure of the real page: nested strips, empty helpers, a hidden button.
+const instagramBar = (hrefs) => `<div id=outer style="position:fixed;bottom:0;left:0;right:0;height:113px"><div style="height:45px"><div style="position:fixed;bottom:34px;left:0;right:0;height:44px"><div style="display:flex">${hrefs.map((href) => `<div class=slot style="flex:1;height:44px"><a role=link href="${href}" onclick="event.preventDefault();window.went='${href}'"><div style="height:44px;width:24px">x</div></a><div></div></div>`).join("")}<div style="display:none"><button>1</button><button>2</button></div></div></div></div></div>`;
+for (const [name, hrefs, tabs] of [
+  ["signed in", ["/", "/explore/", "/reels/", "/direct/inbox/", "/asha/"], ["home", "search", "messages", "profile"]],
+  ["signed out", ["/", "/_u/direct/", "/reels/", "/explore/", "/accounts/login/"], ["home", "messages", "search", "profile"]],
+]) {
+  test(`Instagram: the app takes over the bottom bar, ${name}`, async () => {
+    const { page, errors } = await open("instagram", "https://www.instagram.com/", `<a href="/">logo</a>${instagramBar(hrefs)}`);
+    await page.waitForFunction(() => sent.some((m) => m.type === "bar" && m.tabs.length), null, { timeout: 5000 });
+    assert.deepEqual(await lastBar(page), { type: "bar", tabs, active: "home" });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#outer")).visibility), "hidden");
+    // The Reels slot is gone, not just empty.
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll(".slot")].filter((e) => e.offsetWidth > 0).length), 4);
+    assert.match(await page.evaluate(() => { lullGo("messages"); return went; }), /direct/);
+    assert.ok(await page.evaluate(() => sent.some((m) => m.type === "ready")));
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("the app hears the page's top colour, and pop-ups keep their button", async () => {
+  const { page } = await open("instagram", "https://www.instagram.com/", `<style>html{background:rgb(12,16,20)}</style><div role=dialog><button>Open Instagram</button></div>`);
+  await page.waitForFunction(() => sent.some((m) => m.type === "color"), null, { timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => sent.filter((m) => m.type === "color").at(-1).rgb), [12, 16, 20]);
+  assert.ok(await page.locator("button").isVisible());
 });
 
 test("a bar that can't be understood stays with the site", async () => {
