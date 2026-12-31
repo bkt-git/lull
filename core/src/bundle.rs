@@ -119,9 +119,28 @@ fn selectors(site: Site, s: &Settings) -> Vec<&'static str> {
     out
 }
 
+/// Takes away the habits of a web page: tap flashes, text selection, link menus, jumpy controls.
+const APP_FEEL: &str = "\
+*{-webkit-tap-highlight-color:transparent!important}
+html{-webkit-text-size-adjust:100%!important}
+body{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}
+input,textarea,[contenteditable]{-webkit-user-select:text!important;user-select:text!important}
+a,button,[role=button]{touch-action:manipulation}
+img{-webkit-user-drag:none}
+[data-lull-bar],[data-lull-bar] *{visibility:hidden!important;pointer-events:none!important}
+[data-lull-pin]{overflow-y:hidden!important;overscroll-behavior:none!important}
+";
+
 fn css(site: Site, s: &Settings) -> String {
     // One rule per selector: a browser drops a whole list if it dislikes a single entry.
     let mut css: String = selectors(site, s).iter().map(|sel| format!("{sel}{{display:none!important}}\n")).collect();
+    css.push_str(APP_FEEL);
+    if site == Site::Instagram && s.hide_explore {
+        // Invisible but still there: an empty page would make Instagram load the grid for ever.
+        css.push_str(
+            "html[data-lull-page=\"explore\"] main :is(a[href*=\"/p/\"],a[href*=\"/reel/\"]){visibility:hidden!important;pointer-events:none!important}\n",
+        );
+    }
     css.push_str("[data-lull=\"gone\"]{display:none!important}\n");
     css.push_str("[data-lull=\"ai\"]>*{display:none!important}\n");
     css.push_str(

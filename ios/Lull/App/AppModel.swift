@@ -35,6 +35,8 @@ final class AppModel {
         let session = WebSession(site: site, settings: settings)
         session.onRemoved = { [weak self] in self?.record($0) }
         sessions[site] = session
+        // Loads, but keeps quiet until it is opened.
+        session.sleep()
     }
 
     func open(_ site: Site) {
@@ -43,6 +45,16 @@ final class AppModel {
         sessions[site]?.wake()
         current = site
         UserDefaults.standard.set(site.rawValue, forKey: "lastSite")
+    }
+
+    /// Opens a link from another app. False when there is nothing in it for us.
+    @discardableResult
+    func open(link text: String) -> Bool {
+        guard let link = Engine.link(in: text) else { return false }
+        prepare(link.site)
+        sessions[link.site]?.visit(link.url)
+        open(link.site)
+        return true
     }
 
     func goHome() {

@@ -16,6 +16,11 @@ enum Engine {
         var url: String?
     }
 
+    struct Link: Decodable, Equatable {
+        let site: Site
+        let url: URL
+    }
+
     struct Failure: Error, CustomStringConvertible { let description: String }
 
     static func bundle(for site: Site, settings: FilterSettings) throws -> Bundle {
@@ -27,6 +32,11 @@ enum Engine {
         return (try? call(request)) ?? Decision(action: .allow)
     }
 
+    /// An Instagram or YouTube link somewhere in `text`, without its tracking.
+    static func link(in text: String) -> Link? {
+        try? call(Request(op: "link", text: text, settings: FilterSettings()))
+    }
+
     static func looksAIMade(_ texts: [String], settings: FilterSettings) -> [Bool] {
         (try? call(Request(op: "score", texts: texts, settings: settings))) ?? texts.map { _ in false }
     }
@@ -36,6 +46,7 @@ enum Engine {
         var site: Site?
         var url: String?
         var previous: String?
+        var text: String?
         var texts: [String]?
         let settings: FilterSettings
     }

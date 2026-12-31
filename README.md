@@ -7,6 +7,7 @@ Instagram and YouTube on iPhone without ads, Reels, Shorts, suggested posts or A
 | `core/src` | Rust | Decides which pages open, judges AI wording, builds the filters |
 | `core/js` | JavaScript | Removes ads and short video from the page's data, hides what is left |
 | `ios/Lull` | SwiftUI | The app |
+| `ios/Links` | JavaScript | Safari extension that sends YouTube and Instagram links to the app |
 
 ## Install
 

@@ -17,13 +17,13 @@ pub enum Decision {
     Block,
 }
 
-struct Url<'a> {
-    host: &'a str,
-    path: &'a str,
-    query: &'a str,
+pub(crate) struct Url<'a> {
+    pub host: &'a str,
+    pub path: &'a str,
+    pub query: &'a str,
 }
 
-fn parse(url: &str) -> Option<Url<'_>> {
+pub(crate) fn parse(url: &str) -> Option<Url<'_>> {
     let (scheme, rest) = url.split_once("://")?;
     if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
         return None;
@@ -74,7 +74,7 @@ pub fn site_of(host: &str) -> Option<Site> {
     }
 }
 
-fn percent_decode(s: &str) -> Option<String> {
+pub(crate) fn percent_decode(s: &str) -> Option<String> {
     let mut out = Vec::with_capacity(s.len());
     let mut bytes = s.bytes();
     while let Some(b) = bytes.next() {
@@ -90,7 +90,7 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn query_value(query: &str, key: &str) -> Option<String> {
+pub(crate) fn query_value(query: &str, key: &str) -> Option<String> {
     query.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
         (k == key).then(|| percent_decode(v)).flatten()
@@ -165,11 +165,9 @@ fn instagram(target: &Url, previous: Option<&str>, s: &Settings) -> Decision {
             return Decision::Redirect(INBOX.into());
         }
     }
-    if s.hide_explore
-        && starts_with_segment(path, "/explore")
-        && !starts_with_segment(path, "/explore/search")
-    {
-        return Decision::Redirect("https://www.instagram.com/explore/search/".into());
+    // The Explore page itself stays, because search lives there: its grid is hidden with CSS.
+    if s.hide_explore && ["/explore/tags", "/explore/locations"].iter().any(|p| starts_with_segment(path, p)) {
+        return Decision::Redirect("https://www.instagram.com/explore/".into());
     }
     if s.hide_stories && starts_with_segment(path, "/stories") {
         return Decision::Redirect(HOME.into());
@@ -243,7 +241,8 @@ mod tests {
 
     #[test]
     fn explore_keeps_search() {
-        assert_eq!(go("https://www.instagram.com/explore/"), redirect("https://www.instagram.com/explore/search/"));
+        assert_eq!(go("https://www.instagram.com/explore/"), Decision::Allow);
+        assert_eq!(go("https://www.instagram.com/explore/tags/cats/"), redirect("https://www.instagram.com/explore/"));
         assert_eq!(go("https://www.instagram.com/explore/search/"), Decision::Allow);
         assert_eq!(go("https://www.instagram.com/explore/search/keyword/?q=cats"), Decision::Allow);
     }
@@ -266,7 +265,7 @@ mod tests {
         let mut s = Settings { hide_stories: true, subscriptions_first: true, ..Default::default() };
         for messages_only in [false, true] {
             s.messages_only = messages_only;
-            for u in ["https://www.instagram.com/", "https://www.instagram.com/reels/", "https://www.instagram.com/explore/",
+            for u in ["https://www.instagram.com/", "https://www.instagram.com/reels/", "https://www.instagram.com/explore/tags/x/",
                       "https://www.instagram.com/stories/a/1/", "https://m.youtube.com/", "https://m.youtube.com/shorts/x"] {
                 let mut at = u.to_owned();
                 for _ in 0..4 {

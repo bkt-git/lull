@@ -15,7 +15,7 @@ before(async () => { browser = await engine.launch(); });
 after(() => browser.close());
 
 async function open(site, url, html, { settings, api = {} } = {}) {
-  const page = await (await browser.newContext()).newPage();
+  const page = await (await browser.newContext({ viewport: { width: 390, height: 780 } })).newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route("**/*", (r) => {
@@ -114,28 +114,126 @@ test("Instagram: feed data loses ads, suggestions and AI-detected media", async 
   assert.deepEqual(got, { data: { feed: { edges: [node()], page_info }, xdt_injected_story_units: { ad_media_items: [] } } });
 });
 
-test("Instagram: the second reel is stopped", async () => {
-  const { page } = await open("instagram", "https://www.instagram.com/reel/A/", `<style>body{margin:0}video{display:block;height:100vh}</style><video id=a></video><video id=b></video>`);
-  const log = await page.evaluate(async () => {
-    const [a, b] = document.querySelectorAll("video");
-    const paused = [];
-    a.pause = () => paused.push("a"); b.pause = () => paused.push("b");
-    a.dispatchEvent(new Event("play")); a.dispatchEvent(new Event("play"));
-    b.scrollIntoView();
-    b.dispatchEvent(new Event("play"));
-    return { paused, ends: sent.filter((m) => m.type === "reelEnd").length };
+const REELS = (inner) => `<style>body{margin:0}.pager{height:100vh;overflow-y:auto;scroll-snap-type:y mandatory}.slide{height:100vh}video{display:block;width:100%;height:90vh}.comments{height:60px;overflow-y:auto}</style>${inner}`;
+const SLIDES = `<div class=pager><div class=slide><video id=a></video><div class=comments id=c><p style="height:500px">c</p></div></div><div class=slide><video id=b></video></div></div>`;
+
+/** Swipes on `sel` and says whether the page was allowed to move. */
+const swipe = (page, sel, dx, dy) => page.evaluate(([sel, dx, dy]) => {
+  const el = document.querySelector(sel);
+  const fire = (type, x, y) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "touches", { value: [{ clientX: x, clientY: y }] });
+    el.dispatchEvent(e);
+    return !e.defaultPrevented;
+  };
+  fire("touchstart", 200, 500);
+  fire("touchmove", 200 + dx / 4, 500 + dy / 4);
+  return fire("touchmove", 200 + dx, 500 + dy);
+}, [sel, dx, dy]);
+const play = (page, sel) => page.evaluate((sel) => {
+  const v = document.querySelector(sel);
+  let paused = false;
+  v.pause = () => { paused = true; };
+  v.dispatchEvent(new Event("play"));
+  return paused;
+}, sel);
+
+for (const [name, path, wrap] of [
+  ["on its own page", "/reels/A/", (s) => s],
+  ["in a viewer over a chat", "/direct/t/1/", (s) => `<div style="position:fixed;inset:0">${s}</div>`],
+]) {
+  test(`Instagram: a reel ${name} plays, but there is no next one`, async () => {
+    const { page, errors } = await open("instagram", `https://www.instagram.com${path}`, REELS(wrap(SLIDES)));
+    assert.equal(await play(page, "#a"), false);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".pager")).overflowY), "hidden");
+    assert.equal(await swipe(page, "#a", 0, -200), false, "swiping up is held");
+    assert.equal(await swipe(page, "#a", -200, 0), true, "swiping sideways still works");
+    assert.equal(await swipe(page, "#c", 0, -200), true, "comments still scroll");
+    assert.equal(await page.evaluate(() => sent.filter((m) => m.type === "reelEdge").length), 1);
+    // Even if the site moves on by itself, with the first player thrown away.
+    await page.evaluate(() => { document.querySelector("#a").remove(); document.querySelector(".pager").scrollTop = innerHeight; });
+    assert.equal(await play(page, "#b"), true);
+    assert.equal(await page.evaluate(() => sent.filter((m) => m.type === "reelEnd").length), 1);
+    assert.deepEqual(errors, []);
   });
-  assert.deepEqual(log, { paused: ["b"], ends: 1 });
-  // Coming back to the same reel later draws a new player, which has to work.
-  const again = await page.evaluate(() => {
-    document.querySelectorAll("video").forEach((v) => v.remove());
-    const v = document.body.appendChild(document.createElement("video"));
-    let paused = false;
-    v.pause = () => { paused = true; };
-    v.dispatchEvent(new Event("play"));
-    return paused;
-  });
-  assert.equal(again, false);
+}
+
+test("Instagram: a redrawn player of the same reel keeps playing", async () => {
+  const { page } = await open("instagram", "https://www.instagram.com/reel/A/", REELS(SLIDES));
+  await play(page, "#a");
+  await page.evaluate(() => { document.querySelector("#a").outerHTML = "<video id=a2></video>"; });
+  assert.equal(await play(page, "#a2"), false);
+});
+
+test("Instagram: chats and the home feed scroll freely", async () => {
+  const bubble = `<div class=pager><div style="height:3000px"><video id=a style="width:200px;height:300px"></video></div></div>`;
+  for (const [path, html] of [["/direct/t/1/", bubble], ["/", `<article>${SLIDES}</article>`]]) {
+    const { page } = await open("instagram", `https://www.instagram.com${path}`, REELS(html));
+    assert.equal(await play(page, "#a"), false);
+    assert.equal(await swipe(page, "#a", 0, -200), true, path);
+  }
+});
+
+test("Instagram: leaving the viewer lets the chat scroll again", async () => {
+  const { page } = await open("instagram", "https://www.instagram.com/direct/t/1/", REELS(`<div id=chat>chat</div><div id=viewer style="position:fixed;inset:0">${SLIDES}</div>`));
+  await play(page, "#a");
+  await page.evaluate(() => document.querySelector("#viewer").remove());
+  assert.equal(await swipe(page, "#chat", 0, -200), true);
+});
+
+const lastBar = (page) => page.evaluate(() => sent.filter((m) => m.type === "bar").at(-1));
+
+test("Instagram: the app takes over the bottom bar", async () => {
+  const item = (href) => `<div style="flex:1"><div><a href="${href}" onclick="event.preventDefault();window.went='${href}'">x</a></div></div>`;
+  const { page, errors } = await open("instagram", "https://www.instagram.com/", `<a href="/">logo</a><div id=outer style="position:fixed;bottom:0;left:0;right:0;height:50px"><div style="display:flex">${["/", "/explore/", "/reels/", "/direct/inbox/", "/asha/"].map(item).join("")}</div></div>`);
+  await page.waitForFunction(() => sent.some((m) => m.type === "bar" && m.tabs.length));
+  assert.deepEqual(await lastBar(page), { type: "bar", tabs: ["home", "search", "messages", "profile"], active: "home" });
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#outer")).visibility), "hidden");
+  // The Reels slot is gone, not just empty.
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll("#outer > div > div")].filter((e) => e.offsetWidth > 0).length), 4);
+  assert.equal(await page.evaluate(() => { lullGo("messages"); return went; }), "/direct/inbox/");
+  assert.ok(await page.evaluate(() => sent.some((m) => m.type === "ready")));
+  assert.deepEqual(errors, []);
+});
+
+test("a bar that can't be understood stays with the site", async () => {
+  const { page } = await open("youtube", "https://m.youtube.com/", `<ytm-pivot-bar-renderer id=bar style="display:block"><ytm-pivot-bar-item-renderer><a class=pivot-w2w>H</a></ytm-pivot-bar-item-renderer><ytm-pivot-bar-item-renderer><a class=pivot-new>?</a></ytm-pivot-bar-item-renderer></ytm-pivot-bar-renderer>`);
+  await page.waitForFunction(() => sent.some((m) => m.type === "ready"));
+  assert.deepEqual((await lastBar(page)).tabs, []);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#bar")).visibility), "visible");
+});
+
+test("YouTube: the app takes over the bottom bar", async () => {
+  const { page } = await open("youtube", "https://m.youtube.com/feed/subscriptions", `<a>Open App</a><ytm-pivot-bar-renderer style="display:block">${["w2w", "shorts", "subs", "library"].map((c) => `<ytm-pivot-bar-item-renderer><div role=tab class=pivot-${c}>${c}</div></ytm-pivot-bar-item-renderer>`).join("")}</ytm-pivot-bar-renderer>`);
+  await page.waitForFunction(() => sent.some((m) => m.type === "bar"));
+  assert.deepEqual(await lastBar(page), { type: "bar", tabs: ["home", "subscriptions", "you"], active: "subscriptions" });
+  assert.equal(await page.evaluate(() => document.querySelector("a").checkVisibility()), false);
+});
+
+test("the problem report holds no words, names or addresses", async () => {
+  const { page } = await open("instagram", "https://www.instagram.com/direct/t/998877/", `<div role=main aria-label="Asha"><a href="/asha_secret/">Asha</a><p id=secretid class=secretclass>private message</p><img src="/x.jpg" alt="Asha at home"></div>`);
+  const text = await page.evaluate(() => lullOutline());
+  assert.match(text, /div\[main\]/);
+  assert.doesNotMatch(text, /asha|private|secret|998877|jpg/i);
+});
+
+test("Safari hands links to the app, once, and leaves other pages alone", async () => {
+  const { readFileSync } = await import("node:fs");
+  const script = readFileSync(new URL("../ios/Links/Resources/content.js", import.meta.url), "utf8");
+  const run = async (url) => {
+    const page = await (await browser.newContext()).newPage();
+    await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: "<body>hi" }));
+    await page.goto(url);
+    const source = script.replace("(url) => { location.href = url; }", "(url) => { (window.opened ??= []).push(url); }");
+    assert.notEqual(source, script);
+    await page.evaluate(source);
+    await page.evaluate(source);
+    return { opened: await page.evaluate(() => window.opened ?? []), button: await page.locator("#lull-open").count() };
+  };
+  const watch = "https://m.youtube.com/watch?v=abc&t=4";
+  assert.deepEqual(await run(watch), { opened: [`lull://open?url=${encodeURIComponent(watch)}`], button: 1 });
+  assert.equal((await run("https://www.instagram.com/reel/A/")).opened.length, 1);
+  for (const u of ["https://m.youtube.com/", "https://www.instagram.com/accounts/login/", "https://www.instagram.com/"]) assert.deepEqual(await run(u), { opened: [], button: 0 }, u);
 });
 
 test("the filters stay fast on a long page", async () => {

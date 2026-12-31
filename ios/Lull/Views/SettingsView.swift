@@ -4,6 +4,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var asksToSignOut = false
+    @State private var hasCopied = false
 
     var body: some View {
         @Bindable var model = model
@@ -43,6 +44,30 @@ struct SettingsView: View {
                         ForEach([15, 30, 45, 60, 90, 120], id: \.self) { Text("\($0) min").tag($0) }
                     }
                     Toggle("Black and white pages", isOn: $model.settings.grayscale)
+                }
+                Section {
+                    Text("In iPhone Settings, go to Apps, Safari, Extensions, Lull. Turn it on and allow both sites. Then a YouTube link in WhatsApp opens here.")
+                        .font(.callout)
+                } header: {
+                    Text("Links from other apps")
+                } footer: {
+                    Text("Only works while the YouTube and Instagram apps are not installed. Otherwise, copy the link and open Lull.")
+                }
+                Section {
+                    ForEach(Site.allCases) { site in
+                        Button("Copy report for \(site.name)") {
+                            Task {
+                                guard let outline = await model.sessions[site]?.outline() else { return }
+                                UIPasteboard.general.string = outline
+                                hasCopied = true
+                            }
+                        }
+                        .disabled(model.sessions[site] == nil)
+                    }
+                } header: {
+                    Text("Something slipped through?")
+                } footer: {
+                    Text(hasCopied ? "Copied. Paste it into your chat with whoever fixes Lull." : "Leave the page as it is, go home and copy a report. It describes the page’s structure, without words, names or pictures.")
                 }
                 Section {
                     Button("Sign out of both sites", role: .destructive) { asksToSignOut = true }

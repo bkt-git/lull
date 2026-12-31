@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod bundle;
 mod ffi;
+pub mod link;
 pub mod route;
 pub mod settings;
 

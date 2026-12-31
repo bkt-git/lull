@@ -45,9 +45,19 @@ struct RootView: View {
             // Let the first frames through before starting WebKit.
             try? await Task.sleep(for: .milliseconds(500))
             #if DEBUG
-            if let page = Site.testPage { return open(page.site) }
+            if let page = Site.testPage {
+                open(page.site)
+                // Kept next to the screenshots, to see what the filters see.
+                try? await Task.sleep(for: .seconds(10))
+                let outline = await model.sessions[page.site]?.outline()
+                try? outline?.write(to: .documentsDirectory.appending(path: "outline.txt"), atomically: true, encoding: .utf8)
+                return
+            }
             #endif
             model.prepare(model.lastSite)
+            // The other one follows once the first has had its turn.
+            try? await Task.sleep(for: .seconds(4))
+            model.prepare(model.lastSite.other)
         }
     }
 
