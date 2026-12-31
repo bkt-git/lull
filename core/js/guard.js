@@ -310,11 +310,29 @@
 
   // --- "Use the app" buttons ---------------------------------------------------------------------
   const NAGS = new Set(["Open App", "Open app", "Open Instagram", "Use the app", "Use App", "Get the app", "Get app", "Open in app"]);
+  /** The strip around such a button: text, perhaps a cross to close it, and nothing else to press. */
+  function bannerOf(nag) {
+    let banner = nag;
+    for (let up = nag.parentElement; up && up !== document.body; up = up.parentElement) {
+      const others = [...up.querySelectorAll(`a[href], ${BUTTONS}, input`)].filter((o) => !nag.contains(o) && !o.contains(nag));
+      const box = up.getBoundingClientRect();
+      if (others.length > 1 || others.some((o) => o.textContent.trim().length > 1) || box.height > 160) break;
+      // Anything with a second button has to look like a banner at the bottom, not like a toolbar.
+      if (others.length && box.height > 0 && box.top < innerHeight / 2) break;
+      banner = up;
+    }
+    return banner;
+  }
+
   function hideNags() {
     for (const el of document.querySelectorAll("a, button, [role=button]")) {
+      if (el.textContent.length >= 24 || !NAGS.has(el.textContent.trim())) continue;
       // A pop-up without its button would be an empty box. Those have a cross to close them.
       if (el.closest("[role=dialog]")) continue;
-      if (!el.dataset.lull && el.textContent.length < 24 && NAGS.has(el.textContent.trim())) el.dataset.lull = "gone";
+      // Already gone with its banner. A lone button is looked at again: its banner may have grown since.
+      if (el.parentElement?.closest('[data-lull="gone"]')) continue;
+      const banner = site === "instagram" ? bannerOf(el) : el;
+      if (banner.dataset.lull !== "gone") banner.dataset.lull = "gone";
     }
   }
 

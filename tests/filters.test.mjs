@@ -202,6 +202,41 @@ for (const [name, hrefs, tabs] of [
   });
 }
 
+test("Instagram: the open-the-app banner goes completely, also when its cross comes late", async () => {
+  const { page } = await open("instagram", "https://www.instagram.com/", `
+    <div id=header style="position:fixed;top:0;left:0;right:0;height:44px"><a href="/create/">+</a></div>
+    <article id=post>post</article>
+    <div id=banner style="position:fixed;bottom:84px;left:0;right:0;padding:8px;background:#0c1014"><div><span>Instagram is better in the app</span><button>Open Instagram</button></div></div>
+    ${instagramBar(["/", "/explore/", "/reels/", "/direct/inbox/", "/asha/"])}`);
+  const shown = () => page.evaluate(() => ["header", "post", "banner"].filter((id) => document.getElementById(id).checkVisibility()));
+  await page.waitForFunction(() => sent.some((m) => m.type === "bar" && m.tabs.length), null, { timeout: 5000 });
+  assert.deepEqual(await shown(), ["header", "post"]);
+
+  // The site draws a fresh one, its cross last.
+  await page.evaluate(() => {
+    const b = document.querySelector("#banner");
+    delete b.dataset.lull;
+    b.innerHTML = "<div><button>Use the app</button></div>";
+  });
+  await page.waitForTimeout(250);
+  await page.evaluate(() => {
+    const b = document.querySelector("#banner");
+    delete b.dataset.lull;
+    b.querySelector("button").dataset.lull = "gone";
+    b.insertAdjacentHTML("beforeend", "<div role=button style='position:absolute;right:8px;top:12px'><svg width=16 height=16></svg></div>");
+  });
+  await page.waitForTimeout(250);
+  assert.deepEqual(await shown(), ["header", "post"]);
+  assert.equal((await lastBar(page)).tabs.length, 4);
+});
+
+test("Instagram: hiding the button on the sign-in page leaves the rest", async () => {
+  const { page } = await open("instagram", "https://www.instagram.com/", `<main><p id=text>Share everyday moments</p><div><button>Open Instagram</button></div><div><a id=login href="/accounts/login/">Log in</a> or <a id=signup href="/accounts/signup/">sign up</a></div></main>`);
+  await page.waitForFunction(() => sent.some((m) => m.type === "ready"), null, { timeout: 5000 });
+  assert.equal(await page.evaluate(() => ["text", "login", "signup"].every((id) => document.getElementById(id).checkVisibility())), true);
+  assert.equal(await page.locator("button").isVisible(), false);
+});
+
 test("the app hears the page's top colour, and pop-ups keep their button", async () => {
   const { page } = await open("instagram", "https://www.instagram.com/", `<style>html{background:rgb(12,16,20)}</style><div role=dialog><button>Open Instagram</button></div>`);
   await page.waitForFunction(() => sent.some((m) => m.type === "color"), null, { timeout: 5000 });
