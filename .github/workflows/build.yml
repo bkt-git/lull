@@ -63,14 +63,10 @@ jobs:
           picture home "" 8
           test -d "$(xcrun simctl get_app_container "$id" app.lull.ios)/PlugIns/LullLinks.appex"
           picture youtube-search "https://m.youtube.com/results?search_query=ai+generated+video" 20
-          picture youtube-video "https://m.youtube.com/watch?v=jNQXAC9IVRw" 20
+          picture youtube-video "https://youtu.be/jNQXAC9IVRw?si=x" 20
+          picture youtube-home "https://m.youtube.com/" 14
           picture instagram "https://www.instagram.com/" 20
           picture instagram-reel "https://www.instagram.com/reel/C0000000000/" 14
-          # A link handed over by another app, as Safari does it.
-          xcrun simctl terminate "$id" app.lull.ios
-          xcrun simctl openurl "$id" "lull://open?url=https%3A%2F%2Fyoutu.be%2FjNQXAC9IVRw%3Fsi%3Dx"
-          sleep 14
-          xcrun simctl io "$id" screenshot link.png
       - name: Publish the download
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:

@@ -206,12 +206,17 @@
   // If a site changes and its bar can't be understood, it is left visible and the app shows none.
   let bar = null; // { element, tabs: Map(name -> element to press) }
   let lastBar = "";
+  let barNote = "";
+
+  const pathOf = (link) => new URL(link.href, location.href).pathname;
+  const BUTTONS = "button, [role=button]";
 
   function instagramTab(link) {
-    const path = new URL(link.href, location.href).pathname;
+    const path = pathOf(link);
     if (path === "/") return "home";
     if (path.startsWith("/explore")) return "search";
-    if (path.startsWith("/direct")) return "messages";
+    // Signed out, this one reads /something/direct/.
+    if (/\/direct(\/|$)/.test(path)) return "messages";
     if (path.startsWith("/create")) return "create";
     if (path.startsWith("/reels")) return "reels";
     return "profile";
@@ -220,7 +225,8 @@
   const isStrip = (box) => box.height > 0 && box.height <= 130 && box.width >= innerWidth * 0.85;
 
   function findInstagramBar() {
-    for (const home of document.querySelectorAll('a[href="/"]')) {
+    for (const home of document.querySelectorAll("a[href]")) {
+      if (pathOf(home) !== "/") continue;
       let el = home;
       while (el && el !== document.body && el.querySelectorAll("a[href]").length < 3) el = el.parentElement;
       if (!el || el === document.body || !isStrip(el.getBoundingClientRect())) continue;
@@ -232,9 +238,9 @@
         const name = instagramTab(link);
         if (!tabs.has(name)) tabs.set(name, link);
       }
-      const buttons = [...el.querySelectorAll("button, [role=button]")].filter((b) => !b.closest("a[href]") && !b.querySelector("a[href]"));
+      const buttons = [...el.querySelectorAll(BUTTONS)].filter((b) => !b.closest("a[href]") && !b.querySelector("a[href]") && b.getBoundingClientRect().width > 0);
       if (buttons.length === 1 && !tabs.has("create")) tabs.set("create", buttons[0]);
-      return { element: el, tabs, isClear: tabs.has("home") && tabs.has("profile") && buttons.length <= 1 };
+      return { element: el, tabs, buttons: buttons.length, isClear: tabs.has("home") && tabs.has("profile") && buttons.length <= 1 };
     }
     return null;
   }
@@ -268,10 +274,15 @@
     return profile?.href && new URL(profile.href).pathname === path ? "profile" : "";
   }
 
-  /** The Reels button goes together with every wrapper that holds nothing else, so no gap is left. */
+  /** The Reels button goes together with every wrapper that offers nothing else, so no gap is left. */
   function closeReelsGap() {
-    for (let el of document.querySelectorAll('a[href="/reels/"]')) {
-      while (el.parentElement && el.parentElement !== document.body && el.parentElement.children.length === 1) el = el.parentElement;
+    for (const link of document.querySelectorAll('a[href="/reels/"]')) {
+      let el = link;
+      for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+        const others = [...up.querySelectorAll(`a[href], ${BUTTONS}, input`)].some((o) => !link.contains(o) && !o.contains(link));
+        if (others || up.getBoundingClientRect().height > 130) break;
+        el = up;
+      }
       if (!el.dataset.lull) el.dataset.lull = "gone";
     }
   }
@@ -281,6 +292,7 @@
     const found = site === "instagram" ? findInstagramBar() : findYoutubeBar();
     if (bar && bar.element !== found?.element) delete bar.element.dataset.lullBar;
     bar = found?.isClear ? found : null;
+    barNote = found ? `${[...found.tabs.keys()]} buttons=${found.buttons ?? 0}` : "none";
     if (bar) bar.element.dataset.lullBar = "1";
     const hidden = settings.hideShortVideo ? ["reels", "shorts"] : [];
     const tabs = bar ? [...bar.tabs.keys()].filter((t) => !hidden.includes(t)) : [];
@@ -300,6 +312,8 @@
   const NAGS = new Set(["Open App", "Open app", "Open Instagram", "Use the app", "Use App", "Get the app", "Get app", "Open in app"]);
   function hideNags() {
     for (const el of document.querySelectorAll("a, button, [role=button]")) {
+      // A pop-up without its button would be an empty box. Those have a cross to close them.
+      if (el.closest("[role=dialog]")) continue;
       if (!el.dataset.lull && el.textContent.length < 24 && NAGS.has(el.textContent.trim())) el.dataset.lull = "gone";
     }
   }
@@ -314,6 +328,18 @@
     if ((document.documentElement.dataset.lullPage ?? "") !== page) document.documentElement.dataset.lullPage = page;
   }
 
+  /** The colour along the top edge, which the app continues behind the clock. */
+  let lastColor = "";
+  function reportColor() {
+    for (let el = document.elementFromPoint(innerWidth / 2, 1) ?? document.body; el; el = el.parentElement) {
+      const rgba = getComputedStyle(el).backgroundColor.match(/[\d.]+/g)?.map(Number);
+      if (!rgba || rgba.length < 3 || (rgba[3] ?? 1) < 0.9) continue;
+      const rgb = rgba.slice(0, 3);
+      if (String(rgb) !== lastColor) { lastColor = String(rgb); send({ type: "color", rgb }); }
+      return;
+    }
+  }
+
   // Reading sizes is slow, so this runs a few times a second at most, never on every change.
   let checkTimer = 0;
   let isReady = false;
@@ -324,6 +350,7 @@
       setUpPage();
       hideNags();
       checkBar();
+      if (document.body) reportColor();
       if (!isReady && (bar || document.readyState === "complete")) {
         isReady = true;
         send({ type: "ready" });
@@ -338,7 +365,7 @@
   globalThis.lullOutline = () => {
     const known = /^(reels?|direct|inbox|t|p|explore|stories|accounts|login|create|shorts|watch|feed|subscriptions|you|library|search|tags|comments)$/;
     const shape = (path) => path.split("/").map((s) => (!s || known.test(s) ? s : "*")).join("/");
-    const lines = [`${site} ${shape(location.pathname)} ${innerWidth}x${innerHeight} pin=${!!pin} bar=${lastBar.replace(/^.*?tabs"/, "")}`];
+    const lines = [`${site} ${shape(location.pathname)} ${innerWidth}x${innerHeight} pin=${!!pin} bar=${barNote} clear=${!!bar}`];
     const walk = (el, depth) => {
       if (lines.length > 1800 || depth > 60) return;
       const box = el.getBoundingClientRect();
