@@ -44,6 +44,9 @@ struct RootView: View {
         .task {
             // Let the first frames through before starting WebKit.
             try? await Task.sleep(for: .milliseconds(500))
+            #if DEBUG
+            if let page = Site.testPage { return open(page.site) }
+            #endif
             model.prepare(model.lastSite)
         }
     }
