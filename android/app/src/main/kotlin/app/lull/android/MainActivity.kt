@@ -7,7 +7,6 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
-import android.view.WindowManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -43,10 +42,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(clear, clear)
-        window.attributes = window.attributes.apply {
-            // Sideways, a video goes around the camera. The page keeps its buttons clear of it.
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         model = AppModel(this, lifecycleScope)
         setContent { Root(model, startPage = if (BuildConfig.DEBUG) intent.getStringExtra("page") else null) }
