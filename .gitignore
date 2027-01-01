@@ -8,3 +8,12 @@ ios/Payload/
 *.ipa
 .DS_Store
 ios/Links/Info.plist
+ios/Lull.xcodeproj/
+*.apk
+*.keystore
+*.p12
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+android/local.properties

@@ -1,0 +1,46 @@
+{
+  "instagram": {
+    "hideShortVideo": ["a[href=\"/reels/\"]", "a[href^=\"/reels/?\"]"],
+    "hideAds": ["article:has(a[href^=\"https://www.facebook.com/ads/\"])"],
+    "hideStories": ["[data-pagelet=\"story_tray\"]", "a[href^=\"/stories/\"]"],
+    "hideComments": ["a[href$=\"/comments/\"]"]
+  },
+  "youtube": {
+    "hideShortVideo": [
+      "ytm-pivot-bar-item-renderer:has(.pivot-shorts)",
+      "ytm-pivot-bar-item-renderer:has(a[href^=\"/shorts\"])",
+      "ytm-reel-shelf-renderer",
+      "ytm-shorts-lockup-view-model",
+      "ytm-shorts-lockup-view-model-v2",
+      "ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model)",
+      "ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2)",
+      "grid-shelf-view-model:has(a[href^=\"/shorts/\"])",
+      "ytm-rich-item-renderer:has(a[href^=\"/shorts/\"])",
+      "ytm-video-with-context-renderer:has(a[href^=\"/shorts/\"])",
+      "ytm-compact-video-renderer:has(a[href^=\"/shorts/\"])",
+      "yt-tab-shape[tab-title=\"Shorts\"]"
+    ],
+    "hideAds": [
+      "ad-slot-renderer",
+      "ytm-rich-item-renderer:has(> ad-slot-renderer)",
+      "ytm-companion-slot",
+      "ytm-companion-ad-renderer",
+      "ytm-promoted-sparkles-web-renderer",
+      "ytm-promoted-video-renderer",
+      "ytm-mealbar.mealbar-promo-renderer",
+      "ytm-merch-shelf-renderer",
+      ".ytp-ad-overlay-container"
+    ],
+    "hideComments": [
+      "ytm-comments-entry-point-header-renderer",
+      "ytm-comments-entry-point-teaser-renderer",
+      "ytm-item-section-renderer[section-identifier=\"comments-entry-point\"]"
+    ],
+    "hideRelated": [
+      "ytm-item-section-renderer[section-identifier=\"related-items\"]",
+      "ytm-watch-next-secondary-results-renderer",
+      ".ytp-endscreen-content",
+      ".ytp-ce-element"
+    ]
+  }
+}

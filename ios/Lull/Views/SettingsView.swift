@@ -37,6 +37,13 @@ struct SettingsView: View {
                 Section("YouTube") {
                     Toggle("Start on subscriptions", isOn: $model.settings.subscriptionsFirst)
                     Toggle("Hide related videos", isOn: $model.settings.hideRelated)
+                    Toggle("Keep playing in the background", isOn: $model.settings.backgroundPlay)
+                }
+                Section {
+                    Toggle("Skip sponsors", isOn: $model.settings.skipSponsors)
+                    Toggle("Skip self-promotion", isOn: $model.settings.skipSelfPromo)
+                } footer: {
+                    Text("The times come from people who use [SponsorBlock](https://sponsor.ajay.app). Lull sends a small fragment of the video’s fingerprint, never the video itself.")
                 }
                 Section("Your time") {
                     Picker("Daily limit", selection: $model.dailyLimit) {
@@ -68,6 +75,23 @@ struct SettingsView: View {
                     Text("Something slipped through?")
                 } footer: {
                     Text(hasCopied ? "Copied. Paste it into your chat with whoever fixes Lull." : "Leave the page as it is, go home and copy a report. It describes the page’s structure, without words, names or pictures.")
+                }
+                Section {
+                    Button {
+                        Task { await model.checkForUpdates(now: true) }
+                    } label: {
+                        HStack {
+                            Text("Check for updates")
+                            Spacer()
+                            if model.isChecking { ProgressView() }
+                        }
+                    }
+                    .disabled(model.isChecking)
+                    Link("Add Lull to AltStore", destination: Updates.sourcePage)
+                } header: {
+                    Text("Updates")
+                } footer: {
+                    Text("Lull \(Updates.current), filters \(model.filtersVersion). New filters arrive by themselves. New versions of the app come through AltStore.")
                 }
                 Section {
                     Button("Sign out of both sites", role: .destructive) { asksToSignOut = true }

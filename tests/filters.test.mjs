@@ -28,7 +28,7 @@ async function open(site, url, html, { settings, api = {} } = {}) {
   await page.addInitScript(() => {
     window.sent = [];
     // Stands in for the app. Rust's own judgement is covered by the Rust tests.
-    window.webkit = { messageHandlers: { lull: { postMessage: async (m) => { sent.push(m); return m.type === "score" ? m.texts.map((t) => t.includes("#aiart")) : null; } } } };
+    window.webkit = { messageHandlers: { lull: { postMessage: async (m) => { sent.push(m); return m.type === "score" ? m.texts.map((t) => t.includes("#aiart")) : m.type === "segments" ? [{ start: 10, end: 40, kind: "sponsor" }] : null; } } } };
   });
   await page.addInitScript(b.pageScript);
   await page.addInitScript(b.guardScript);
@@ -82,6 +82,90 @@ test("YouTube: Shorts disappear from the page, and AI titles collapse until tapp
   await page.waitForSelector('#good[data-lull="ai"]');
   await page.evaluate(() => { document.querySelector("#goodT").firstChild.data = "Cricket highlights"; });
   await page.waitForSelector("#goodT");
+});
+
+// --- Watching -----------------------------------------------------------------------------------
+
+const PLAYER = `<style>body{margin:0}</style><ytm-mobile-topbar-renderer style="position:fixed;top:0;height:48px;width:100%">top</ytm-mobile-topbar-renderer>
+  <div class=player-container style="position:fixed;top:48px;width:100%;height:220px"><div><div id=movie_player style="height:220px;border-radius:9px"><div style="position:relative"><video style="position:absolute;width:300px;height:200px;left:45px"></video></div><button class=ytp-unmute onclick="window.unmuted=(window.unmuted||0)+1">unmute</button></div></div></div><p style="height:3000px">comments</p>`;
+const WATCH = "https://m.youtube.com/watch?v=abcdefghijk";
+
+test("YouTube: turned sideways, the video fills the screen, and back again", async () => {
+  const { page, errors } = await open("youtube", WATCH, PLAYER);
+  const box = () => page.evaluate(() => { const r = document.querySelector("video").getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); });
+  const before = await box();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForFunction(() => sent.some((m) => m.type === "full" && m.on), null, { timeout: 5000 });
+  assert.deepEqual(await box(), [0, 0, 844, 390]);
+  // Nothing of the page shows at any edge.
+  assert.ok(await page.evaluate(() => [[2, 2], [840, 2], [2, 386], [840, 386], [400, 20]].every(([x, y]) => document.elementFromPoint(x, y).closest("[data-lull-stage]"))));
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.waitForFunction(() => sent.at(-1).type === "full" && !sent.at(-1).on, null, { timeout: 5000 });
+  assert.deepEqual(await box(), before);
+  assert.deepEqual(errors, []);
+});
+
+test("YouTube: sound comes on once, and sponsors are skipped once", async () => {
+  const { page } = await open("youtube", WATCH, PLAYER);
+  await page.waitForFunction(() => window.unmuted, null, { timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => sent.find((m) => m.type === "segments")), { type: "segments", video: "abcdefghijk" });
+  const at = (t) => page.evaluate((t) => {
+    const v = document.querySelector("video");
+    let now = t;
+    Object.defineProperty(v, "currentTime", { configurable: true, get: () => now, set: (x) => { now = x; } });
+    v.dispatchEvent(new Event("timeupdate"));
+    return now;
+  }, t);
+  assert.equal(await at(5), 5);
+  assert.equal(await at(12), 40);
+  assert.equal(await at(15), 15, "going back shows it");
+  assert.equal(await at(39.8), 39.8);
+  assert.deepEqual(await page.evaluate(() => sent.filter((m) => m.type === "skipped")), [{ type: "skipped", kind: "sponsor", seconds: 28 }]);
+  assert.equal(await page.evaluate(() => unmuted), 1);
+});
+
+test("YouTube: a video carries on in the background unless somebody paused it", async () => {
+  const { page } = await open("youtube", WATCH, PLAYER);
+  const result = await page.evaluate(() => {
+    const v = document.querySelector("video");
+    let plays = 0, paused = false;
+    v.play = async () => { plays++; paused = false; };
+    Object.defineProperty(v, "paused", { get: () => paused });
+    const leave = () => document.dispatchEvent(new Event("lull:keep"));
+    const log = [document.hidden, document.visibilityState];
+    let heard = 0;
+    document.addEventListener("visibilitychange", () => heard++);
+    document.dispatchEvent(new Event("visibilitychange"));
+    log.push(heard);
+    v.dispatchEvent(new Event("play")); leave(); log.push(plays); // still playing: nothing to do
+    paused = true; leave(); log.push(plays); // stopped by iOS
+    v.dispatchEvent(new Event("play")); v.pause(); paused = true; leave(); log.push(plays); // stopped by a person
+    return log;
+  });
+  assert.deepEqual(result, [false, "visible", 0, 0, 1, 1]);
+});
+
+test("Android: questions and answers travel as text", async () => {
+  const page = await (await browser.newContext()).newPage();
+  await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: `<!doctype html><body><ytm-video-with-context-renderer id=ai><h3>City #aiart</h3></ytm-video-with-context-renderer>` }));
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.lullApp = { postMessage(text) {
+      const m = JSON.parse(text);
+      sent.push(m);
+      if (m.type === "score") setTimeout(() => this.onmessage({ data: JSON.stringify({ id: m.id, reply: [true] }) }));
+    } };
+  });
+  const b = bundle("youtube");
+  await page.addInitScript(b.pageScript);
+  await page.addInitScript(b.guardScript);
+  await page.goto("https://m.youtube.com/");
+  await page.waitForFunction(() => document.querySelector("#ai").dataset.lull === "ai", null, { timeout: 5000 });
+});
+
+test("YouTube: with background play off, the page is told the truth", async () => {
+  const { page } = await open("youtube", WATCH, PLAYER, { settings: { backgroundPlay: false } });
+  assert.equal(await page.evaluate(() => { let heard = 0; document.addEventListener("visibilitychange", () => heard++); document.dispatchEvent(new Event("visibilitychange")); return heard; }), 1);
 });
 
 const post = (id, header, caption = "hello there") => `<article id=${id}><header><div><span>${header}</span></div></header><img><h1>${caption}</h1></article>`;
@@ -252,7 +336,7 @@ test("a bar that can't be understood stays with the site", async () => {
 });
 
 test("YouTube: the app takes over the bottom bar", async () => {
-  const { page } = await open("youtube", "https://m.youtube.com/feed/subscriptions", `<a>Open App</a><ytm-pivot-bar-renderer style="display:block">${["w2w", "shorts", "subs", "library"].map((c) => `<ytm-pivot-bar-item-renderer><div role=tab class=pivot-${c}>${c}</div></ytm-pivot-bar-item-renderer>`).join("")}</ytm-pivot-bar-renderer>`);
+  const { page } = await open("youtube", "https://m.youtube.com/feed/subscriptions", `<ytm-mobile-topbar-renderer><a>Open App</a></ytm-mobile-topbar-renderer><ytm-pivot-bar-renderer style="display:block">${["w2w", "shorts", "subs", "library"].map((c) => `<ytm-pivot-bar-item-renderer><div role=tab class=pivot-${c}>${c}</div></ytm-pivot-bar-item-renderer>`).join("")}</ytm-pivot-bar-renderer>`);
   await page.waitForFunction(() => sent.some((m) => m.type === "bar"));
   assert.deepEqual(await lastBar(page), { type: "bar", tabs: ["home", "subscriptions", "you"], active: "subscriptions" });
   assert.equal(await page.evaluate(() => document.querySelector("a").checkVisibility()), false);

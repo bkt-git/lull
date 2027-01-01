@@ -10,20 +10,24 @@ struct BrowserView: View {
     var body: some View {
         ZStack(alignment: .top) {
             session.pageColor.animation(.easeOut(duration: 0.3), value: session.pageColor)
-            WebSurface(session: session).padding(.top, insets.top)
+            WebSurface(session: session, isEdgeToEdge: isSideways).padding(.top, isSideways ? 0 : insets.top)
 
             if !session.isReady { WelcomeCover(site: session.site).transition(.opacity) }
 
-            progress.padding(.top, insets.top)
+            progress.padding(.top, insets.top).opacity(isSideways ? 0 : 1)
 
             TabStrip(session: session)
                 .padding(.bottom, max(insets.bottom - 12, 12))
                 .frame(maxHeight: .infinity, alignment: .bottom)
 
-            HeldNote(count: session.heldSwipes)
+            Note(trigger: session.heldSwipes, symbol: "water.waves", text: "Just this reel. The feed stays closed.")
+                .padding(.top, insets.top + 14)
+            Note(trigger: session.skip, symbol: "forward.fill", text: skipText)
                 .padding(.top, insets.top + 14)
 
-            Puck(session: session, insets: insets, goHome: goHome, switchSite: switchSite)
+            if !isSideways {
+                Puck(session: session, insets: insets, goHome: goHome, switchSite: switchSite).transition(.opacity)
+            }
 
             if let notice {
                 NoticeView(notice: notice, goHome: goHome)
@@ -31,12 +35,17 @@ struct BrowserView: View {
             }
         }
         .animation(.glide, value: notice?.title)
+        .statusBarHidden(isSideways)
+        .persistentSystemOverlays(isSideways ? .hidden : .automatic)
         .task {
             // Never hide a slow page for long.
             try? await Task.sleep(for: .seconds(7))
             session.uncover()
         }
     }
+
+    /// Only a video may turn, so sideways always means a video.
+    private var isSideways: Bool { insets.top < insets.leading }
 
     private var progress: some View {
         GeometryReader { space in
@@ -49,6 +58,11 @@ struct BrowserView: View {
         }
         .frame(height: 3)
         .allowsHitTesting(false)
+    }
+
+    private var skipText: String {
+        guard let skip = session.skip else { return "" }
+        return "Skipped \(skip.seconds) s of \(skip.kind == "selfpromo" ? "self-promotion" : "sponsor")"
     }
 
     private var notice: Notice? {
@@ -76,7 +90,7 @@ private struct TabStrip: View {
     @Namespace private var space
 
     var body: some View {
-        if !session.tabs.isEmpty {
+        if !session.tabs.isEmpty, !session.isFull {
             HStack(spacing: 2) {
                 ForEach(session.tabs) { tab in
                     let isActive = tab == session.activeTab
@@ -109,13 +123,16 @@ private struct TabStrip: View {
     }
 }
 
-/// Says why nothing happened when a swipe to the next reel is held back.
-private struct HeldNote: View {
-    let count: Int
+/// A short word at the top of the screen each time `trigger` changes.
+private struct Note<Trigger: Equatable>: View {
+    let trigger: Trigger
+    let symbol: String
+    let text: String
     @State private var isShown = false
+    @State private var shows = 0
 
     var body: some View {
-        Label("Just this reel. The feed stays closed.", systemImage: "water.waves")
+        Label(text, systemImage: symbol)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(Palette.foam)
             .padding(.horizontal, 18)
@@ -126,9 +143,10 @@ private struct HeldNote: View {
             .opacity(isShown ? 1 : 0)
             .allowsHitTesting(false)
             .accessibilityHidden(!isShown)
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: count)
-            .task(id: count) {
-                guard count > 0 else { return }
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: trigger)
+            .onChange(of: trigger) { shows += 1 }
+            .task(id: shows) {
+                guard shows > 0 else { return }
                 withAnimation(.pop) { isShown = true }
                 try? await Task.sleep(for: .seconds(1.8))
                 guard !Task.isCancelled else { return }

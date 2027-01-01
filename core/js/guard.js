@@ -1,10 +1,30 @@
-// Runs in WebKit's isolated world: it shares the page's elements but none of its variables, so the
-// site can neither see nor call it. Hides what page.js could not catch, and talks to the app.
+// Hides what page.js could not catch, and talks to the app. On the iPhone it runs in an isolated world:
+// it shares the page's elements but none of its variables. Android has no such world.
 (() => {
   "use strict";
   const { site, settings, css } = /*CONFIG*/ null;
-  const app = window.webkit?.messageHandlers?.lull;
-  const send = (message) => (app ? Promise.resolve(app.postMessage(message)).catch(() => null) : Promise.resolve(null));
+  if (window.top !== window) return;
+  const iphone = window.webkit?.messageHandlers?.lull;
+  const android = window.lullApp;
+  const replies = new Map();
+  let lastId = 0;
+  if (android) {
+    android.onmessage = (e) => {
+      const { id, reply } = JSON.parse(e.data);
+      replies.get(id)?.(reply);
+      replies.delete(id);
+    };
+  }
+  /** Resolves to the app's answer, or null. */
+  function send(message) {
+    if (iphone) return Promise.resolve(iphone.postMessage(message)).catch(() => null);
+    if (!android) return Promise.resolve(null);
+    const id = ++lastId;
+    // Only these two are answered.
+    const answer = message.type === "score" || message.type === "segments" ? new Promise((done) => replies.set(id, done)) : Promise.resolve(null);
+    android.postMessage(JSON.stringify({ ...message, id }));
+    return answer;
+  }
 
   // --- Styles -------------------------------------------------------------------------------
   const style = document.createElement("style");
@@ -325,7 +345,9 @@
   }
 
   function hideNags() {
-    for (const el of document.querySelectorAll("a, button, [role=button]")) {
+    // YouTube only asks in its top bar, and its pages have hundreds of buttons.
+    const scope = site === "youtube" ? document.querySelector("ytm-mobile-topbar-renderer") : document;
+    for (const el of scope?.querySelectorAll("a, button, [role=button]") ?? []) {
       if (el.textContent.length >= 24 || !NAGS.has(el.textContent.trim())) continue;
       // A pop-up without its button would be an empty box. Those have a cross to close them.
       if (el.closest("[role=dialog]")) continue;
@@ -336,13 +358,118 @@
     }
   }
 
+  // --- Watching a video ----------------------------------------------------------------------------
+  let watching = null; // { id, segments: [{ start, end, kind, done }], unmuted }
+  const playerVideo = () => document.querySelector("#movie_player video, .player-container video");
+
+  function checkWatch() {
+    const id = location.pathname === "/watch" ? new URLSearchParams(location.search).get("v") : null;
+    if (id !== (watching?.id ?? null)) {
+      const current = (watching = id ? { id, segments: [], unmuted: false } : null);
+      send({ type: "watch", on: !!id });
+      if (current && (settings.skipSponsors || settings.skipSelfPromo)) {
+        send({ type: "segments", video: id }).then((list) => { if (Array.isArray(list)) current.segments = list; });
+      }
+    }
+    if (watching && !watching.unmuted) {
+      // YouTube starts silently when a page opens by itself. Whoever opens a video wants to hear it.
+      const button = document.querySelector(".ytp-unmute");
+      if (button?.getBoundingClientRect().width) {
+        watching.unmuted = true;
+        button.click();
+      }
+    }
+    fillScreen();
+  }
+
+  function onTime(e) {
+    const video = e.target;
+    if (!watching || !(video instanceof HTMLVideoElement) || video !== playerVideo()) return;
+    const now = video.currentTime;
+    for (const part of watching.segments) {
+      // Each part is skipped once: going back into it means wanting to see it.
+      if (part.done || now < part.start || now >= part.end - 0.5) continue;
+      part.done = true;
+      video.currentTime = Math.min(part.end, (video.duration || Infinity) - 0.2);
+      send({ type: "skipped", kind: part.kind, seconds: Math.round(part.end - now) });
+      count("sponsor");
+      return;
+    }
+  }
+
+  /** Sideways, every box between the video and its outermost container is stretched to the screen. */
+  let isFull = false;
+  let fullOutline = "";
+  function fillScreen() {
+    // Android's keyboard makes an upright window wider than it is tall.
+    const isTyping = document.activeElement?.matches("input, textarea, [contenteditable]");
+    const video = watching && innerWidth > innerHeight && !isTyping ? playerVideo() : null;
+    if (video) {
+      let stage = video.closest(".player-container");
+      if (!stage) for (stage = video; stage.parentElement && stage.parentElement !== document.body; ) stage = stage.parentElement;
+      if (stage !== video) {
+        if (!("lullStage" in stage.dataset)) stage.dataset.lullStage = "1";
+        for (let el = video.parentElement; el && el !== stage; el = el.parentElement) {
+          if (!("lullFill" in el.dataset)) el.dataset.lullFill = "1";
+        }
+        for (const el of stage.querySelectorAll(":scope > div:has(ytm-custom-control), ytm-custom-control, ytm-watch-player-controls")) {
+          if (!("lullFill" in el.dataset)) el.dataset.lullFill = "1";
+        }
+      }
+    }
+    if (!!video === isFull) return;
+    isFull = !!video;
+    if (isFull) document.documentElement.dataset.lullFull = "1";
+    else delete document.documentElement.dataset.lullFull;
+    send({ type: "full", on: isFull });
+    // The player lays out its controls when the window changes.
+    setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
+    if (isFull) setTimeout(() => { if (isFull) fullOutline = lullOutline(); }, 1500);
+  }
+
+  /** Android's lock screen controls are drawn by the app, which has to know what is playing. */
+  function reportPlaying(e) {
+    const video = e.target;
+    if (!android || !watching || video !== playerVideo() || video.muted) return;
+    send({
+      type: "playing", on: !video.paused && !video.ended, video: watching.id, title: document.title.replace(/ - YouTube$/, ""),
+      position: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0, rate: video.playbackRate,
+    });
+  }
+
+  if (site === "youtube") {
+    for (const type of ["playing", "pause", "ended", "seeked", "ratechange", "volumechange"]) document.addEventListener(type, reportPlaying, true);
+    document.addEventListener("timeupdate", onTime, true);
+    document.addEventListener("play", checkSoon, true);
+    window.addEventListener("resize", fillScreen);
+  }
+
+  /** The app is leaving the screen: page.js knows whether the video should carry on. */
+  globalThis.lullMedia = (action, seconds) => {
+    const video = playerVideo();
+    if (!video) return;
+    if (action === "play") video.play().catch(() => {});
+    else if (action === "pause") video.pause();
+    else if (action === "seek") video.currentTime = seconds;
+  };
+
+  /** On Android the app can't silence a page that is out of sight, so the page does it. */
+  let isHushed = false;
+  globalThis.lullHush = (on) => {
+    isHushed = on;
+    if (on) for (const media of document.querySelectorAll("video, audio")) media.pause();
+  };
+  document.addEventListener("play", (e) => { if (isHushed) e.target.pause(); }, true);
+
+  globalThis.lullKeepPlaying = () => document.dispatchEvent(new Event("lull:keep"));
+
   function setUpPage() {
     // Stops the page from zooming in when a text field gets the focus.
     const meta = document.querySelector('meta[name="viewport"]');
     if (meta && !meta.content.includes("maximum-scale=1,")) {
       meta.content = `${meta.content.replace(/,?\s*(maximum-scale|user-scalable)=[^,]*/g, "")}, maximum-scale=1, user-scalable=no`;
     }
-    const page = site === "instagram" && /^\/explore\/?$/.test(location.pathname) ? "explore" : "";
+    const page = site === "instagram" && settings.hideExplore && /^\/explore\/?$/.test(location.pathname) ? "explore" : "";
     if ((document.documentElement.dataset.lullPage ?? "") !== page) document.documentElement.dataset.lullPage = page;
   }
 
@@ -368,6 +495,7 @@
       setUpPage();
       hideNags();
       checkBar();
+      if (site === "youtube") checkWatch();
       if (document.body) reportColor();
       if (!isReady && (bar || document.readyState === "complete")) {
         isReady = true;
@@ -401,6 +529,7 @@
       if (el.localName !== "svg") for (const child of el.children) walk(child, depth + 1);
     };
     if (document.body) walk(document.body, 0);
+    if (fullOutline && !isFull) lines.push("", "sideways:", fullOutline);
     return lines.join("\n");
   };
 
@@ -422,7 +551,11 @@
     if (owner) dirty.add(owner);
     if (node instanceof Element) for (const post of node.querySelectorAll(POSTS)) dirty.add(post);
   }
+  // The player redraws its clock and progress bar all the time. None of that is worth a look.
+  const inPlayer = (node) => site === "youtube" && !!(node instanceof Element ? node : node.parentElement)?.closest(".player-container, #movie_player");
   new MutationObserver((changes) => {
+    changes = changes.filter((c) => !inPlayer(c.target));
+    if (!changes.length) return;
     for (const change of changes) {
       if (change.type === "characterData") note(change.target);
       else for (const node of change.addedNodes) note(node);

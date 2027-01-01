@@ -12,17 +12,24 @@ final class AppModel {
     /// Minutes a day, or 0 for no limit.
     var dailyLimit: Int { didSet { UserDefaults.standard.set(dailyLimit, forKey: "dailyLimit") } }
 
+    private(set) var filtersVersion = 0
+    private(set) var newApp: String?
+    private(set) var isChecking = false
+
+    @ObservationIgnored private var pack = Updates.storedFilters()
     @ObservationIgnored private var appliedSettings: FilterSettings
     @ObservationIgnored private var clock: Task<Void, Never>?
 
     init() {
-        let settings: FilterSettings = Self.load("settings") ?? FilterSettings()
+        let saved = UserDefaults.standard.data(forKey: "settings")
+        let settings = saved.flatMap { try? FilterSettings(saved: $0) } ?? FilterSettings()
         var ledger: Ledger = Self.load("ledger") ?? Ledger()
         ledger.forget(before: .now.addingTimeInterval(-60 * 86_400))
         self.settings = settings
         self.appliedSettings = settings
         self.ledger = ledger
         self.dailyLimit = UserDefaults.standard.integer(forKey: "dailyLimit")
+        self.filtersVersion = (try? Engine.bundle(for: .youtube, settings: settings, pack: pack))?.filtersVersion ?? 0
     }
 
     // MARK: Moving around
@@ -32,7 +39,7 @@ final class AppModel {
     /// Loads a site behind the home screen, so that opening it feels instant.
     func prepare(_ site: Site) {
         guard sessions[site] == nil else { return }
-        let session = WebSession(site: site, settings: settings)
+        let session = WebSession(site: site, settings: settings, pack: pack)
         session.onRemoved = { [weak self] in self?.record($0) }
         sessions[site] = session
         // Loads, but keeps quiet until it is opened.
@@ -66,7 +73,30 @@ final class AppModel {
     func applySettings() {
         guard settings != appliedSettings else { return }
         appliedSettings = settings
-        sessions.values.forEach { $0.apply(settings) }
+        sessions.values.forEach { $0.apply(settings, pack: pack) }
+    }
+
+    // MARK: Updates
+
+    /// Looks for new filters and a new app, at most every six hours unless asked.
+    func checkForUpdates(now: Bool = false) async {
+        let last = UserDefaults.standard.double(forKey: "lastUpdateCheck")
+        guard !isChecking, now || Date.now.timeIntervalSince1970 - last > 6 * 3600 else { return }
+        isChecking = true
+        defer { isChecking = false }
+        do {
+            if let text = try await Updates.fetchFilters(newerThan: filtersVersion) {
+                pack = text
+                filtersVersion = (try? Engine.version(ofPack: text)) ?? filtersVersion
+                // A page somebody is looking at is left alone: it gets them next time.
+                for (site, session) in sessions where site != current { session.apply(settings, pack: text) }
+                if let current { sessions[current]?.applyLater(settings, pack: text) }
+            }
+            newApp = try await Updates.newerApp()
+            UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: "lastUpdateCheck")
+        } catch {
+            // No connection, or nothing published yet. The filters in use stay.
+        }
     }
 
     func signOutEverywhere() async {
@@ -96,10 +126,14 @@ final class AppModel {
         if let current { sessions[current]?.wake() }
     }
 
-    func sceneChanged(active: Bool) {
+    func sceneChanged(to phase: ScenePhase) {
         clock?.cancel()
         clock = nil
-        guard active else { return saveLedger() }
+        if phase == .background, current == .youtube, settings.backgroundPlay, !isOutOfTime {
+            sessions[.youtube]?.keepPlaying()
+        }
+        guard phase == .active else { return saveLedger() }
+        Task { await checkForUpdates() }
         clock = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))

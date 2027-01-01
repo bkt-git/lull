@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink">#091720</color>
+    <!-- Dark, so that both sites pick their dark look. -->
+    <style name="Lull" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:colorAccent">#FF8257</item>
+    </style>
+</resources>

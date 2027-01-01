@@ -32,6 +32,18 @@ struct HomeView: View {
 
             removed.arrive(hasArrived, order: 2).padding(.bottom, 18)
 
+            if let version = model.newApp {
+                Link(destination: Updates.sourcePage) {
+                    Label("Lull \(version) is ready in AltStore", systemImage: "arrow.down.circle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .glass(in: .capsule)
+                }
+                .buttonStyle(PressStyle())
+                .padding(.bottom, 12)
+                .transition(.scale(scale: 0.92).combined(with: .opacity))
+            }
+
             CopiedLink().arrive(hasArrived, order: 2)
 
             VStack(spacing: 12) {
@@ -87,7 +99,7 @@ struct HomeView: View {
 
     @ViewBuilder
     private var removed: some View {
-        let parts = [("ads", "ads"), ("shorts", "Shorts and Reels"), ("ai", "AI posts"), ("suggested", "suggestions")]
+        let parts = [("ads", "ads"), ("shorts", "Shorts and Reels"), ("ai", "AI posts"), ("suggested", "suggestions"), ("sponsor", "sponsor breaks")]
             .compactMap { key, name in model.today.removed[key].map { "\($0) \(name)" } }
         if !parts.isEmpty {
             Text("Kept out today: \(parts.formatted(.list(type: .and)))")
