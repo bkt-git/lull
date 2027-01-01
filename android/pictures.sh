@@ -13,14 +13,14 @@ picture() { # name, page, seconds
 adb logcat -c
 # The app people get, with everything the optimiser did to it.
 adb install out/Lull.apk
-picture home "" 10
+picture home "" 25
 adb shell am start -a android.intent.action.VIEW -d "https://youtu.be/jNQXAC9IVRw" app.lull.android
-sleep 15
+sleep 50
 adb exec-out screencap -p > shots/android-youtube-video.png
 adb uninstall app.lull.android
 adb install app/build/outputs/apk/debug/app-debug.apk
-picture home-sample sample 8
-picture settings settings 6
-picture youtube-search "https://m.youtube.com/results?search_query=ocean" 18
-picture instagram "https://www.instagram.com/" 18
+picture home-sample sample 30
+picture settings settings 20
+picture youtube-search "https://m.youtube.com/results?search_query=ocean+waves" 50
+picture instagram "https://www.instagram.com/" 45
 adb logcat -d -s AndroidRuntime:E chromium:W Lull:V | tail -150 > shots/android-log.txt
