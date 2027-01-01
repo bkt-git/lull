@@ -105,8 +105,9 @@ jobs:
             export LULL_KEY_FILE="$RUNNER_TEMP/lull.p12"
             touch out/android-is-signed
           fi
-          gradle -q assembleRelease assembleDebug lintRelease
+          gradle -q assembleRelease assembleDebug
           cp app/build/outputs/apk/release/app-release.apk out/Lull.apk
+          gradle -q lintRelease || { cat app/build/reports/lint-results-release.txt; exit 1; }
           rm -f "$RUNNER_TEMP/lull.p12"
       - uses: actions/upload-artifact@v4
         with: { name: android, path: android/out }
