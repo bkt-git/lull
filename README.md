@@ -121,8 +121,6 @@ Needs Android 8 or newer.
 1. Download [`Lull.apk`](https://github.com/bkt-git/lull/releases/latest/download/Lull.apk) and open it.
 2. Allow your browser to install apps if Android asks.
 
-If the file isn't there yet, try the test version, `Lull-test.apk`, under [Newest build](https://github.com/bkt-git/lull/releases/tag/pictures). Test versions can't be updated: uninstall one before you install the real app.
-
 To open links from other apps in Lull, go to **Settings → Open links in Lull** inside the app and add the YouTube and Instagram addresses. You can also share any link to Lull.
 
 ## Updates
