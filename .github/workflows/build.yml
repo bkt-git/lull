@@ -112,8 +112,11 @@ jobs:
           rm -f "$RUNNER_TEMP/lull.p12"
       - uses: actions/upload-artifact@v4
         with: { name: android, path: android/out }
-      - name: Allow the emulator to use the processor directly
+      - name: Get the emulator ready
         run: |
+          # It wants more disk space than the build machine has left, and direct use of the processor.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+          df -h /home | tail -1
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Take pictures in the emulator
@@ -125,7 +128,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7
-          disk-size: 4096M
+          emulator-boot-timeout: 300
           disable-animations: false
           working-directory: android
           script: ./pictures.sh

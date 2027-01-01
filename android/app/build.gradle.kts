@@ -18,6 +18,8 @@ android {
         targetSdk = 36
         versionName = rootDir.resolve("../VERSION").readText().trim()
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
+        // The engine is built for these, so nothing else may install the app.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     signingConfigs {
         if (key != null) create("lull") {
