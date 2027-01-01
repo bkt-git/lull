@@ -23,7 +23,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/hero.png" alt="Lull's home screen, a video page and the settings, side by side" width="100%">
+  <img src="docs/hero.webp" alt="Lull's home screen, a video page and the settings, side by side" width="100%">
 </p>
 
 ## Why Lull

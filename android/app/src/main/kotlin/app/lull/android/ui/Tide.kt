@@ -51,7 +51,7 @@ fun Tide(level: Float, isStill: Boolean) {
         }
     }
     val path = remember { Path() }
-    Canvas(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.ink, Palette.dusk, Palette.sun.copy(alpha = 0.55f))))) {
+    Canvas(Modifier.fillMaxSize().background(Palette.ink).background(Brush.verticalGradient(listOf(Palette.ink, Palette.dusk, Palette.sun.copy(alpha = 0.55f))))) {
         val water = size.height * (0.66f - 0.40f * shownLevel)
         val radius = size.width * 0.23f
         val center = Offset(size.width * 0.70f, size.height * 0.40f + sin(time * 0.35f) * 5 * density)
