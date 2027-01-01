@@ -4,6 +4,7 @@
 (() => {
   "use strict";
   const { site, settings } = /*CONFIG*/ null;
+  if (window.top !== window) return;
 
   const report = (kind, n) => document.dispatchEvent(new CustomEvent("lull:removed", { detail: `${kind}:${n}` }));
 
@@ -92,6 +93,62 @@
   Response.prototype.json = async function () {
     return JSON.parse(await readText.call(this));
   };
+
+  if (site === "youtube" && settings.backgroundPlay) keepPlayingInBackground();
+
+  /**
+   * iOS stops a video when its app leaves the screen, and YouTube stops it when its page is hidden.
+   * The page no longer hears that it is hidden, and a stop that nobody asked for is undone.
+   */
+  function keepPlayingInBackground() {
+    const isHidden = Object.getOwnPropertyDescriptor(Document.prototype, "hidden").get.bind(document);
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+
+    let leftAt = 0;
+    for (const type of ["visibilitychange", "webkitvisibilitychange"]) {
+      window.addEventListener(type, (e) => {
+        e.stopImmediatePropagation();
+        if (isHidden()) leftAt = Date.now();
+      }, true);
+    }
+
+    // YouTube's own pause button and the lock screen both end up in pause(). iOS does not.
+    const asked = new WeakSet();
+    const pause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function () {
+      asked.add(this);
+      return pause.call(this);
+    };
+    let last = null;
+    document.addEventListener("play", (e) => {
+      asked.delete(e.target);
+      last = e.target;
+    }, true);
+    const resume = (video) => {
+      if (video?.isConnected && video.paused && !video.ended && !video.muted && !asked.has(video)) video.play().catch(() => {});
+    };
+    document.addEventListener("pause", (e) => {
+      // Only right after leaving: a later stop is a phone call or the lock screen.
+      if (isHidden() && Date.now() - leftAt < 4000) resume(e.target);
+    }, true);
+    document.addEventListener("lull:keep", () => resume(last));
+
+    // Something for the lock screen to show, if YouTube gives it nothing.
+    document.addEventListener("playing", (e) => {
+      const session = navigator.mediaSession;
+      if (!session || e.target.muted) return;
+      setTimeout(() => {
+        const id = new URLSearchParams(location.search).get("v");
+        if (session.metadata || !id) return;
+        session.metadata = new MediaMetadata({
+          title: document.title.replace(/ - YouTube$/, ""),
+          artist: "YouTube",
+          artwork: [{ src: `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`, sizes: "480x360", type: "image/jpeg" }],
+        });
+      }, 1200);
+    }, true);
+  }
 
   if (site === "youtube") {
     // The first video's data is written into the page as a plain variable.

@@ -39,4 +39,18 @@ struct FilterSettings: Codable, Equatable {
     var hideAi = true
     var aiStrictness = Strictness.balanced
     var grayscale = false
+    var backgroundPlay = true
+    var skipSponsors = true
+    var skipSelfPromo = true
+}
+
+extension FilterSettings {
+    /// Settings saved by an older version lack the newer ones. Those start at their defaults
+    /// instead of throwing everything away.
+    init(saved: Data) throws {
+        let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self())) as? [String: Any] ?? [:]
+        let own = try JSONSerialization.jsonObject(with: saved) as? [String: Any] ?? [:]
+        let all = defaults.merging(own) { _, own in own }
+        self = try JSONDecoder().decode(Self.self, from: JSONSerialization.data(withJSONObject: all))
+    }
 }

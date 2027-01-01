@@ -5,6 +5,12 @@ import WebKit
 @MainActor
 @Observable
 final class WebSession: NSObject {
+    struct Skip: Equatable {
+        let id = UUID()
+        let kind: String
+        let seconds: Int
+    }
+
     let site: Site
     private(set) var progress = 0.0
     private(set) var isLoading = false
@@ -20,6 +26,11 @@ final class WebSession: NSObject {
     private(set) var isBarTucked = false
     /// Goes up each time a swipe to the next reel is held back.
     private(set) var heldSwipes = 0
+    /// The part of a video that was skipped last.
+    private(set) var skip: Skip?
+    /// The phone is turned sideways and the video has the whole screen.
+    private(set) var isFull = false
+    private(set) var isWatching = false
     private(set) var pageColor = Palette.ink
 
     @ObservationIgnored let webView: WKWebView
@@ -32,12 +43,13 @@ final class WebSession: NSObject {
     @ObservationIgnored private var lastOffset = 0.0
     @ObservationIgnored private var beforeReel: URL?
     @ObservationIgnored private var isAwake = false
+    @ObservationIgnored private var waiting: (settings: FilterSettings, pack: String?)?
     @ObservationIgnored private var filterTask: Task<Void, Never>?
 
     /// Our scripts live here, out of the page's reach.
     private static let world = WKContentWorld.world(name: "Lull")
 
-    init(site: Site, settings: FilterSettings) {
+    init(site: Site, settings: FilterSettings, pack: String?) {
         self.site = site
         self.settings = settings
 
@@ -66,7 +78,7 @@ final class WebSession: NSObject {
         webView.scrollView.refreshControl = refresh
 
         observe()
-        apply(settings)
+        apply(settings, pack: pack)
     }
 
     private func observe() {
@@ -109,11 +121,12 @@ final class WebSession: NSObject {
     // MARK: Filters
 
     /// Installs the filters for `settings`, then loads the page again so that they take hold.
-    func apply(_ settings: FilterSettings) {
+    func apply(_ settings: FilterSettings, pack: String?) {
         self.settings = settings
+        waiting = nil
         filterTask?.cancel()
         filterTask = Task { [site] in
-            let bundle = try? await Task.detached { try Engine.bundle(for: site, settings: settings) }.value
+            let bundle = try? await Task.detached { try Engine.bundle(for: site, settings: settings, pack: pack) }.value
             let rules = await Self.compile(bundle)
             guard !Task.isCancelled else { return }
 
@@ -130,6 +143,9 @@ final class WebSession: NSObject {
             first = nil
         }
     }
+
+    /// Waits until the page is out of sight.
+    func applyLater(_ settings: FilterSettings, pack: String?) { waiting = (settings, pack) }
 
     private static func compile(_ bundle: Engine.Bundle?) async -> WKContentRuleList? {
         guard let bundle, let store = WKContentRuleListStore.default() else { return nil }
@@ -196,6 +212,7 @@ final class WebSession: NSObject {
 
     func wake() {
         isAwake = true
+        Orientation.allowSideways(isWatching)
         Task { await webView.setAllMediaPlaybackSuspended(false) }
     }
 
@@ -203,6 +220,27 @@ final class WebSession: NSObject {
         isAwake = false
         // Also stops anything that would start by itself while the page is out of sight.
         Task { await webView.setAllMediaPlaybackSuspended(true) }
+        Orientation.allowSideways(false)
+        if let waiting { apply(waiting.settings, pack: waiting.pack) }
+    }
+
+    /// The app is leaving the screen. iOS stops the video at that moment, so the page is told to go on,
+    /// twice, because the stop comes at no fixed time.
+    func keepPlaying() {
+        guard isAwake, isWatching else { return }
+        var work = UIBackgroundTaskIdentifier.invalid
+        let finish = {
+            UIApplication.shared.endBackgroundTask(work)
+            work = .invalid
+        }
+        work = UIApplication.shared.beginBackgroundTask(withName: "Keep playing") { finish() }
+        Task {
+            for wait in [150, 900] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                _ = try? await webView.callAsyncJavaScript("lullKeepPlaying()", contentWorld: Self.world)
+            }
+            finish()
+        }
     }
 
     private func lock() {
@@ -238,6 +276,16 @@ final class WebSession: NSObject {
             lock()
         case "reelEdge":
             heldSwipes += 1
+        case "watch":
+            isWatching = message["on"] as? Bool ?? false
+            if isAwake { Orientation.allowSideways(isWatching) }
+        case "full":
+            isFull = message["on"] as? Bool ?? false
+        case "segments":
+            guard let video = message["video"] as? String else { return nil }
+            return await Sponsors.segments(of: video, settings: settings).map { ["start": $0.start, "end": $0.end, "kind": $0.kind] as [String: Any] }
+        case "skipped":
+            skip = Skip(kind: message["kind"] as? String ?? "", seconds: message["seconds"] as? Int ?? 0)
         case "bar":
             let tabs = (message["tabs"] as? [String] ?? []).compactMap(Tab.init(rawValue:))
             let active = (message["active"] as? String).flatMap(Tab.init(rawValue:))
@@ -346,7 +394,30 @@ extension WebSession: WKNavigationDelegate, WKUIDelegate {
 
 struct WebSurface: UIViewRepresentable {
     let session: WebSession
+    /// The page reaches every edge, for a video on a phone that is turned sideways.
+    let isEdgeToEdge: Bool
 
     func makeUIView(context: Context) -> WKWebView { session.webView }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: WKWebView, context: Context) {
+        view.scrollView.contentInsetAdjustmentBehavior = isEdgeToEdge ? .never : .automatic
+        view.scrollView.bounces = !isEdgeToEdge
+    }
 }
+
+#if DEBUG
+extension WebSession {
+    func showSidewaysSample() async {
+        try? await Task.sleep(for: .seconds(2))
+        webView.loadHTMLString("""
+        <meta name=viewport content="width=device-width, viewport-fit=cover"><body style="margin:0;background:#0f0f0f">
+        <ytm-mobile-topbar-renderer style="position:fixed;top:0;width:100%;height:48px;background:#300">header</ytm-mobile-topbar-renderer>
+        <div class=player-container style="position:fixed;top:48px;width:100%;height:220px"><div><div id=movie_player style="height:220px">
+        <video style="position:absolute;width:300px;height:200px;background:#257"></video></div></div></div>
+        """, baseURL: URL(string: "https://m.youtube.com/watch?v=abcdefghijk"))
+        try? await Task.sleep(for: .seconds(2))
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+        }
+    }
+}
+#endif

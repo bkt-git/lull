@@ -33,6 +33,9 @@ pub struct Settings {
     pub hide_ai: bool,
     pub ai_strictness: Strictness,
     pub grayscale: bool,
+    pub background_play: bool,
+    pub skip_sponsors: bool,
+    pub skip_self_promo: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +53,9 @@ impl Default for Settings {
             hide_ai: true,
             ai_strictness: Strictness::Balanced,
             grayscale: false,
+            background_play: true,
+            skip_sponsors: true,
+            skip_self_promo: true,
         }
     }
 }

@@ -2,9 +2,11 @@
 
 pub mod ai;
 pub mod bundle;
-mod ffi;
+pub mod ffi;
 pub mod link;
+pub mod pack;
 pub mod route;
 pub mod settings;
+pub mod sponsor;
 
 pub use settings::{Settings, Site, Strictness};

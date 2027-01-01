@@ -1,0 +1,4 @@
+{
+  "hosts": ["doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com", "googletagmanager.com"],
+  "youtubePaths": ["/pagead/", "/api/stats/ads", "/get_midroll_", "/youtubei/v1/player/ad_break", "/pcs/activeview"]
+}

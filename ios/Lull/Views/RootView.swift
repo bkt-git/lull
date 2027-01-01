@@ -9,7 +9,7 @@ struct RootView: View {
     var body: some View {
         GeometryReader { screen in
             let full = CGRect(origin: .zero, size: CGSize(
-                width: screen.size.width,
+                width: screen.size.width + screen.safeAreaInsets.leading + screen.safeAreaInsets.trailing,
                 height: screen.size.height + screen.safeAreaInsets.top + screen.safeAreaInsets.bottom
             ))
             ZStack {
@@ -46,7 +46,15 @@ struct RootView: View {
             try? await Task.sleep(for: .milliseconds(500))
             #if DEBUG
             // The build opens pages for its screenshots, the same way a link from another app does.
-            if let page = ProcessInfo.processInfo.environment["LULL_PAGE"], model.open(link: page), let site = model.current {
+            let page = ProcessInfo.processInfo.environment["LULL_PAGE"] ?? ""
+            if page == "settings" { return showsSettings = true }
+            if page == "sideways" {
+                // YouTube plays nothing in the build's simulator, so a stand-in page shows the layout.
+                model.open(.youtube)
+                await model.sessions[.youtube]?.showSidewaysSample()
+                return
+            }
+            if model.open(link: page), let site = model.current {
                 // Kept next to the screenshots, to see what the filters see.
                 try? await Task.sleep(for: .seconds(10))
                 let outline = await model.sessions[site]?.outline()

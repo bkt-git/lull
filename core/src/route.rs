@@ -41,7 +41,7 @@ pub(crate) fn parse(url: &str) -> Option<Url<'_>> {
     Some(Url { host: authority.split(':').next().unwrap_or(""), path, query })
 }
 
-fn in_domain(host: &str, domain: &str) -> bool {
+pub(crate) fn in_domain(host: &str, domain: &str) -> bool {
     let host = host.to_ascii_lowercase();
     host == domain || host.strip_suffix(domain).is_some_and(|h| h.ends_with('.'))
 }
