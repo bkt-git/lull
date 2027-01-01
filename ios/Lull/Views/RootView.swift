@@ -47,11 +47,15 @@ struct RootView: View {
             #if DEBUG
             // The build opens pages for its screenshots, the same way a link from another app does.
             let page = ProcessInfo.processInfo.environment["LULL_PAGE"] ?? ""
+            if page == "sample" { return model.showSampleDay() }
             if page == "settings" { return showsSettings = true }
             if page == "sideways" {
                 // YouTube plays nothing in the build's simulator, so a stand-in page shows the layout.
                 model.open(.youtube)
                 await model.sessions[.youtube]?.showSidewaysSample()
+                try? await Task.sleep(for: .seconds(2))
+                let outline = await model.sessions[.youtube]?.outline()
+                try? outline?.write(to: .documentsDirectory.appending(path: "outline.txt"), atomically: true, encoding: .utf8)
                 return
             }
             if model.open(link: page), let site = model.current {

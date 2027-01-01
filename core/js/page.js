@@ -14,13 +14,16 @@
 
   const has = (o, keys) => keys.some((k) => o[k] != null);
 
+  /** A shelf with nothing but Shorts would stay behind as an empty gap. */
+  const isShortsShelf = (shelf) => Array.isArray(shelf?.contents) && shelf.contents.length > 0 && shelf.contents.every((c) => c && has(c, YT_SHORT_ITEMS));
+
   /** Why an entry of a list should go, or null to keep it. */
   function reasonToDrop(item) {
     if (!item || typeof item !== "object") return null;
     if (site === "youtube") {
       const inner = item.richItemRenderer?.content ?? item.richSectionRenderer?.content ?? item;
       if (settings.hideAds && (has(inner, YT_AD_ITEMS) || inner.command?.reelWatchEndpoint?.adClientParams?.isAd)) return "ads";
-      if (settings.hideShortVideo && has(inner, YT_SHORT_ITEMS)) return "shorts";
+      if (settings.hideShortVideo && (has(inner, YT_SHORT_ITEMS) || isShortsShelf(inner.gridShelfViewModel))) return "shorts";
       return null;
     }
     const node = item.node ?? item;

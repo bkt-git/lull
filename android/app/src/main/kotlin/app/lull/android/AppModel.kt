@@ -213,5 +213,10 @@ class AppModel(private val activity: MainActivity, private val scope: CoroutineS
         store.edit { putBoolean("puckOnLeft", onLeft).putFloat("puckHeight", height) }
     }
 
+    /** An invented day, for the pictures in the README. */
+    fun showSampleDay() {
+        ledger = ledger.with(LocalDate.now()) { Day(mapOf("instagram" to 11 * 60, "youtube" to 16 * 60), mapOf("ads" to 34, "shorts" to 21, "ai" to 6)) }
+    }
+
     fun close() = sessions.values.forEach { it.close() }
 }

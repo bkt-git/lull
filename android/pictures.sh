@@ -19,6 +19,7 @@ sleep 15
 adb exec-out screencap -p > shots/android-youtube-video.png
 adb uninstall app.lull.android
 adb install app/build/outputs/apk/debug/app-debug.apk
+picture home-sample sample 8
 picture settings settings 6
 picture youtube-search "https://m.youtube.com/results?search_query=ocean" 18
 picture instagram "https://www.instagram.com/" 18
