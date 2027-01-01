@@ -166,3 +166,15 @@ final class AppModel {
         UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
     }
 }
+
+#if DEBUG
+extension AppModel {
+    /// An invented day, for the pictures in the README.
+    func showSampleDay() {
+        for (back, minutes) in [38, 22, 47, 15, 30, 9].enumerated() {
+            ledger[.now.addingTimeInterval(-86_400 * Double(back + 1))].seconds = ["instagram": minutes * 60]
+        }
+        ledger[.now] = Ledger.Day(seconds: ["instagram": 11 * 60, "youtube": 16 * 60], removed: ["ads": 34, "shorts": 21, "ai": 6], extraMinutes: 0)
+    }
+}
+#endif

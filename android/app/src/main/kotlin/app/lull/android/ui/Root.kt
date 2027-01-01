@@ -53,6 +53,7 @@ fun Root(model: AppModel, startPage: String?) {
     LaunchedEffect(Unit) {
         // Let the first frames through before starting a web view.
         delay(500)
+        if (startPage == "sample") return@LaunchedEffect model.showSampleDay()
         if (startPage != null && model.open(startPage)) return@LaunchedEffect
         model.prepare(model.lastSite)
         // The other one follows once the first has had its turn.

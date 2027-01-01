@@ -15,6 +15,7 @@
       "ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model)",
       "ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2)",
       "grid-shelf-view-model:has(a[href^=\"/shorts/\"])",
+      "grid-shelf-view-model:not(:has(a[href]))",
       "ytm-rich-item-renderer:has(a[href^=\"/shorts/\"])",
       "ytm-video-with-context-renderer:has(a[href^=\"/shorts/\"])",
       "ytm-compact-video-renderer:has(a[href^=\"/shorts/\"])",

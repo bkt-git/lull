@@ -441,7 +441,17 @@
     for (const type of ["playing", "pause", "ended", "seeked", "ratechange", "volumechange"]) document.addEventListener(type, reportPlaying, true);
     document.addEventListener("timeupdate", onTime, true);
     document.addEventListener("play", checkSoon, true);
-    window.addEventListener("resize", fillScreen);
+    // iOS announces a turn before the page has its new size, and says nothing afterwards.
+    let later = [];
+    const onTurn = (e) => {
+      if (e.type === "resize" && !e.isTrusted) return;
+      later.forEach(clearTimeout);
+      later = [150, 400, 900].map((wait) => setTimeout(fillScreen, wait));
+      fillScreen();
+    };
+    window.addEventListener("resize", onTurn);
+    window.addEventListener("orientationchange", onTurn);
+    matchMedia("(orientation: landscape)").addEventListener("change", onTurn);
   }
 
   /** The app is leaving the screen: page.js knows whether the video should carry on. */

@@ -68,15 +68,16 @@ jobs:
           xcrun simctl install "$id" sim/Build/Products/Debug-iphonesimulator/Lull.app
           mkdir -p shots
           picture() {
+            rm -f "$(xcrun simctl get_app_container "$id" app.lull.ios data)/Documents/outline.txt"
             SIMCTL_CHILD_LULL_PAGE="$2" xcrun simctl launch --terminate-running-process "$id" app.lull.ios
             sleep "$3"
             xcrun simctl io "$id" screenshot "shots/$1.png"
             cp "$(xcrun simctl get_app_container "$id" app.lull.ios data)/Documents/outline.txt" "shots/$1.txt" || true
           }
           sleep 20
-          picture home "" 8
+          picture home "sample" 8
           picture settings "settings" 6
-          picture youtube-search "https://m.youtube.com/results?search_query=taarak+mehta" 18
+          picture youtube-search "https://m.youtube.com/results?search_query=ocean+waves" 18
           picture youtube-video "https://youtu.be/jNQXAC9IVRw?si=x" 18
           picture youtube-sideways "sideways" 8
           picture instagram "https://www.instagram.com/" 18
@@ -124,6 +125,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7
+          disk-size: 4096M
           disable-animations: false
           working-directory: android
           script: ./pictures.sh

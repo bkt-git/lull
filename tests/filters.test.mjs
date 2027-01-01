@@ -51,12 +51,12 @@ test("YouTube: ads leave the player data however it arrives", async () => {
 
 test("YouTube: feed data loses ads and Shorts, keeps videos", async () => {
   const video = { richItemRenderer: { content: { videoWithContextRenderer: { id: "v" } } } };
-  const feed = { contents: [video, { richItemRenderer: { content: { adSlotRenderer: {} } } }, { richSectionRenderer: { content: { reelShelfRenderer: {} } } }, video] };
+  const feed = { contents: [video, { richItemRenderer: { content: { adSlotRenderer: {} } } }, { richSectionRenderer: { content: { reelShelfRenderer: {} } } }, { gridShelfViewModel: { contents: [{ shortsLockupViewModel: {} }] } }, video] };
   const { page } = await open("youtube", "https://m.youtube.com/", "", { api: { "/youtubei/v1/browse": feed } });
   const read = () => page.evaluate(async () => (await fetch("/youtubei/v1/browse")).json());
   assert.deepEqual(await read(), { contents: [video, video] });
   await page.waitForFunction(() => sent.some((m) => m.type === "removed"));
-  assert.deepEqual(await page.evaluate(() => sent.find((m) => m.type === "removed").counts), { ads: 1, shorts: 1 });
+  assert.deepEqual(await page.evaluate(() => sent.find((m) => m.type === "removed").counts), { ads: 1, shorts: 2 });
 });
 
 test("YouTube: everything stays when the filters are off", async () => {
@@ -103,6 +103,18 @@ test("YouTube: turned sideways, the video fills the screen, and back again", asy
   await page.waitForFunction(() => sent.at(-1).type === "full" && !sent.at(-1).on, null, { timeout: 5000 });
   assert.deepEqual(await box(), before);
   assert.deepEqual(errors, []);
+});
+
+test("YouTube: a turn is noticed even when the new size comes late", async () => {
+  const { page } = await open("youtube", WATCH, PLAYER);
+  await page.evaluate(() => {
+    const late = performance.now() + 700;
+    for (const [name, old, real] of [["innerWidth", innerWidth, () => document.documentElement.clientWidth], ["innerHeight", innerHeight, () => document.documentElement.clientHeight]]) {
+      Object.defineProperty(window, name, { configurable: true, get: () => (performance.now() < late ? old : real()) });
+    }
+  });
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForFunction(() => sent.some((m) => m.type === "full" && m.on), null, { timeout: 4000 });
 });
 
 test("YouTube: sound comes on once, and sponsors are skipped once", async () => {
