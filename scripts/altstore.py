@@ -25,7 +25,7 @@ json.dump({
         "iconURL": f"{RAW}/ios/Lull/Assets.xcassets/AppIcon.appiconset/icon.png",
         "tintColor": "#FF8257",
         "category": "social",
-        "screenshots": [f"{RAW}/docs/{name}.png" for name in ("home", "instagram", "youtube")],
+        "screenshots": [f"{RAW}/docs/{name}.png" for name in ("home", "youtube", "settings")],
         "versions": [{
             "version": version,
             "buildVersion": info["CFBundleVersion"],

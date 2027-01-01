@@ -17,6 +17,8 @@ struct RootView: View {
                     .animation(.easeInOut(duration: 1.6), value: model.tide)
 
                 HomeView(cards: $cards, insets: screen.safeAreaInsets, open: open, openSettings: { showsSettings = true })
+                    // Without this, the home screen would stretch a page on a phone that is turned sideways.
+                    .frame(width: full.width, height: full.height)
                     .scaleEffect(model.current == nil || reduceMotion ? 1 : 0.93)
                     .opacity(model.current == nil ? 1 : 0)
                     .allowsHitTesting(model.current == nil)
@@ -26,6 +28,7 @@ struct RootView: View {
                     if let session = model.sessions[site] {
                         let isOpen = model.current == site
                         BrowserView(session: session, insets: screen.safeAreaInsets, goHome: goHome, switchSite: { open(site.other) })
+                            .frame(width: full.width, height: full.height)
                             // The page never changes size: only the window onto it grows out of its card.
                             .clipShape(Window(frame: isOpen || reduceMotion ? full : cards[site] ?? full, radius: isOpen ? 0 : 28))
                             .opacity(isOpen ? 1 : 0)

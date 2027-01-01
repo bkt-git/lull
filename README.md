@@ -40,6 +40,8 @@ You open Instagram to answer a friend and leave forty minutes later. Lull keeps 
 | Sponsor breaks inside videos | **Skipped** | Shown |
 | Your time today | **The first thing you see** | In a menu |
 
+It is small, too: the iPhone download is under 1 MB and the Android one under 3 MB.
+
 ## Table of contents
 
 - [Features](#features)
